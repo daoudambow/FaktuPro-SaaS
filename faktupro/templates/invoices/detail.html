@@ -1,0 +1,276 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}{{ invoice.number }}{% endblock %}
+{% block page_title %}Facture {{ invoice.number }}{% endblock %}
+{% block page_subtitle %}{{ invoice.client_name }}{% if invoice.client_company %} · {{ invoice.client_company }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('invoices.index') }}">{{ icon('arrow-left', 17) }} Factures</a>
+{% if invoice.status == 'draft' %}
+<a class="btn btn-secondary" href="{{ url_for('invoices.edit', invoice_id=invoice.id) }}">{{ icon('edit', 17) }} Modifier</a>
+{% endif %}
+<a class="btn btn-primary" href="{{ url_for('invoices.print_view', invoice_id=invoice.id) }}" target="_blank" rel="noopener">{{ icon('print', 17) }} Imprimer</a>
+{% endblock %}
+
+{% block content %}
+{% if invoice.status == 'draft' %}
+<section class="action-banner">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-info">{{ icon('invoice', 20) }}</span>
+    <div>
+      <strong>Facture en brouillon</strong>
+      <p class="muted small">Modifiable librement. La validation décompte le stock des produits et passe la facture au statut « Envoyée ».</p>
+    </div>
+  </div>
+  <div class="action-buttons">
+    <form method="post" action="{{ url_for('invoices.validate', invoice_id=invoice.id) }}" data-confirm="Valider la facture {{ invoice.number }} ? Le stock des produits sera décompté et la facture passera au statut « Envoyée ».">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-primary">{{ icon('send', 16) }} Valider et envoyer</button>
+    </form>
+    <form method="post" action="{{ url_for('invoices.delete', invoice_id=invoice.id) }}" data-confirm="Supprimer définitivement le brouillon {{ invoice.number }} ?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger-ghost">{{ icon('trash', 16) }} Supprimer</button>
+    </form>
+  </div>
+</section>
+{% elif invoice.status == 'cancelled' %}
+<section class="action-banner action-banner-warn">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-warn">{{ icon('ban', 20) }}</span>
+    <div>
+      <strong>Facture annulée</strong>
+      <p class="muted small">Annulée le {{ invoice.cancelled_at|datetimefr }}. Le stock des produits a été restauré le cas échéant.</p>
+    </div>
+  </div>
+</section>
+{% elif invoice.status in ('sent', 'partial') and invoice.amount_paid == 0 %}
+<section class="action-banner">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-info">{{ icon('info', 20) }}</span>
+    <div>
+      <strong>Aucun paiement reçu</strong>
+      <p class="muted small">Vous pouvez annuler cette facture : le stock réservé sera restauré.</p>
+    </div>
+  </div>
+  <div class="action-buttons">
+    <form method="post" action="{{ url_for('invoices.cancel', invoice_id=invoice.id) }}" data-confirm="Annuler la facture {{ invoice.number }} ? Le stock des produits sera restauré.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Annuler la facture</button>
+    </form>
+  </div>
+</section>
+{% elif invoice.status == 'paid' %}
+<section class="action-banner action-banner-success">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-success">{{ icon('check-circle', 20) }}</span>
+    <div>
+      <strong>Facture entièrement payée</strong>
+      <p class="muted small">Merci ! Aucun montant restant n'est dû sur cette facture.</p>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% set overdue = invoice.status in ('sent', 'partial') and invoice.due_date < today_iso and remaining > 0 %}
+<section class="card invoice-head-card">
+  <div class="invoice-title">
+    <div>
+      <span class="eyebrow">Facture</span>
+      <h2>{{ invoice.number }} {{ m.status_badge(invoice.status) }}</h2>
+      <p class="muted small">Créée le {{ invoice.created_at|datetimefr }}{% if invoice.creator_name %} par {{ invoice.creator_name }}{% endif %}</p>
+    </div>
+    <div class="invoice-total-hero">
+      <span>Total TTC</span>
+      <strong>{{ invoice.total|fcfa }}</strong>
+      {% if overdue %}<span class="badge badge-cancelled">Échéance dépassée</span>{% endif %}
+      {% if invoice.status in ('sent', 'partial') and remaining > 0 %}<span class="muted small">Reste à payer : {{ remaining|fcfa }}</span>{% endif %}
+    </div>
+  </div>
+
+  <div class="invoice-meta-grid">
+    <div class="invoice-party">
+      <h3>Client</h3>
+      <strong>{{ invoice.client_name }}</strong>
+      {% if invoice.client_company %}<span>{{ invoice.client_company }}</span>{% endif %}
+      {% if invoice.client_email %}<span>{{ icon('mail', 14) }} {{ invoice.client_email }}</span>{% endif %}
+      {% if invoice.client_phone %}<span>{{ icon('phone', 14) }} {{ invoice.client_phone }}</span>{% endif %}
+      {% if invoice.client_address %}<span>{{ icon('building', 14) }} {{ invoice.client_address }}{% if invoice.client_city %}, {{ invoice.client_city }}{% endif %}</span>{% endif %}
+      {% if invoice.client_ninea %}<span>NINEA : {{ invoice.client_ninea }}</span>{% endif %}
+      <a class="link small" href="{{ url_for('clients.detail', client_id=invoice.client_id) }}">Voir la fiche client</a>
+    </div>
+
+    <dl class="invoice-facts">
+      <div><dt>Date de facture</dt><dd>{{ invoice.issue_date|datefr }}</dd></div>
+      <div><dt>Date d'échéance</dt><dd>{{ invoice.due_date|datefr }}</dd></div>
+      <div><dt>Créée par</dt><dd>{{ invoice.creator_name or '—' }}</dd></div>
+      {% if invoice.sent_at %}<div><dt>Envoyée le</dt><dd>{{ invoice.sent_at|datetimefr }}</dd></div>{% endif %}
+      {% if invoice.cancelled_at %}<div><dt>Annulée le</dt><dd>{{ invoice.cancelled_at|datetimefr }}</dd></div>{% endif %}
+    </dl>
+  </div>
+
+  {% if invoice.notes %}
+  <div class="note-box">
+    <h3>Notes</h3>
+    <p>{{ invoice.notes }}</p>
+  </div>
+  {% endif %}
+</section>
+
+<div class="detail-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Lignes de la facture</h2>
+        <p class="card-sub">{{ items|length }} ligne{{ 's' if items|length != 1 }}</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Désignation</th>
+            <th class="num">Qté</th>
+            <th class="num">Prix unitaire</th>
+            <th class="num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td>{{ item.description }}</td>
+            <td class="num">{{ item.quantity }}</td>
+            <td class="num nowrap">{{ item.unit_price|fcfa }}</td>
+            <td class="num nowrap strong">{{ item.line_total|fcfa }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="stack">
+    <section class="card summary-card">
+      <h2>Montants</h2>
+      <dl class="summary-list">
+        <div><dt>Sous-total</dt><dd>{{ invoice.subtotal|fcfa }}</dd></div>
+        {% if invoice.discount %}<div><dt>Remise</dt><dd>- {{ invoice.discount|fcfa }}</dd></div>{% endif %}
+        <div><dt>TVA ({{ invoice.tax_rate }} %)</dt><dd>{{ invoice.tax_amount|fcfa }}</dd></div>
+        <div class="summary-total"><dt>Total TTC</dt><dd>{{ invoice.total|fcfa }}</dd></div>
+        <div><dt>Déjà payé</dt><dd>{{ invoice.amount_paid|fcfa }}</dd></div>
+        <div class="summary-due"><dt>Reste à payer</dt><dd>{{ remaining|fcfa }}</dd></div>
+      </dl>
+    </section>
+  </div>
+</div>
+
+<div class="dash-grid dash-grid-wide-left" id="paiements">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Paiements enregistrés</h2>
+        <p class="card-sub">{{ payments|length }} paiement{{ 's' if payments|length != 1 }}</p>
+      </div>
+      {% if g.user.role == 'admin' %}<a class="link" href="{{ url_for('payments.payments_index') }}">Tous les paiements</a>{% endif %}
+    </div>
+    {% if payments %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th class="num">Montant</th>
+            <th>Mode</th>
+            <th>Référence</th>
+            <th>Enregistré par</th>
+            {% if g.user.role == 'admin' %}<th class="actions-col">Action</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in payments %}
+          <tr>
+            <td class="nowrap">{{ p.paid_at|datefr }}</td>
+            <td class="num nowrap strong">{{ p.amount|fcfa }}</td>
+            <td>{{ p.method }}</td>
+            <td>{{ p.reference or '—' }}</td>
+            <td>{{ p.creator_name or '—' }}</td>
+            {% if g.user.role == 'admin' %}
+            <td class="actions-col">
+              <form method="post" action="{{ url_for('payments.delete_payment', payment_id=p.id) }}" data-confirm="Supprimer ce paiement de {{ p.amount|fcfa }} ? Le statut de la facture sera recalculé.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer le paiement">{{ icon('trash', 15) }} Supprimer</button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state empty-state-sm">
+      <p class="muted">Aucun paiement enregistré pour cette facture.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if invoice.status in ('sent', 'partial') and remaining > 0 %}
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Enregistrer un paiement</h2>
+        <p class="card-sub">Reste à payer : <strong>{{ remaining|fcfa }}</strong></p>
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('invoices.add_payment', invoice_id=invoice.id) }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="amount">Montant (FCFA) <span class="req">*</span></label>
+          <input class="input" type="number" id="amount" name="amount" min="1" max="{{ remaining }}" step="1" inputmode="numeric" value="{{ remaining }}" required>
+        </div>
+        <div class="field">
+          <label for="method">Mode de paiement</label>
+          <select class="input select" id="method" name="method">
+            {% for method in payment_methods %}
+            <option value="{{ method }}" {{ 'selected' if method == app_settings.default_payment_method }}>{{ method }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="paid_at">Date du paiement</label>
+          <input class="input" type="date" id="paid_at" name="paid_at" value="{{ today }}">
+        </div>
+        <div class="field">
+          <label for="reference">Référence</label>
+          <input class="input" type="text" id="reference" name="reference" maxlength="80" placeholder="N° de virement, transaction…">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{ icon('payment', 17) }} Enregistrer le paiement</button>
+      </div>
+    </form>
+  </section>
+  {% else %}
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Paiements</h2>
+        <p class="card-sub">Suivi du règlement</p>
+      </div>
+    </div>
+    <div class="empty-state empty-state-sm">
+      {% if invoice.status == 'draft' %}
+      <p class="muted">Validez d'abord la facture pour pouvoir enregistrer des paiements.</p>
+      {% elif invoice.status == 'cancelled' %}
+      <p class="muted">Cette facture est annulée : aucun paiement ne peut être enregistré.</p>
+      {% elif invoice.status == 'paid' %}
+      <p class="muted">Cette facture est soldée. Aucun paiement supplémentaire n'est nécessaire.</p>
+      {% else %}
+      <p class="muted">Aucun paiement n'est attendu sur cette facture.</p>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

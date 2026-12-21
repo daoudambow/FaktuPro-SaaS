@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Journal d'activité{% endblock %}
+{% block page_title %}Journal d'activité{% endblock %}
+{% block page_subtitle %}{{ total }} événement{{ 's' if total != 1 }} enregistré{{ 's' if total != 1 }}{% endblock %}
+
+{% block content %}
+<section class="card">
+  {% if logs %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Utilisateur</th>
+          <th>Action</th>
+          <th>Entité</th>
+          <th>Détails</th>
+          <th>Adresse IP</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td class="nowrap">{{ log.created_at|datetimefr }}</td>
+          <td class="nowrap">{{ log.user_name or 'Système' }}</td>
+          <td><span class="badge badge-draft">{{ log.action|replace('_', ' ') }}</span></td>
+          <td class="nowrap">{{ log.entity or '—' }}{% if log.entity_id %} #{{ log.entity_id }}{% endif %}</td>
+          <td>{{ log.details or '—' }}</td>
+          <td class="nowrap muted small">{{ log.ip or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {{ m.pager(page, pages, url_for('admin.journal', page=page - 1), url_for('admin.journal', page=page + 1)) }}
+  </div>
+  {% endif %}
+  {% else %}
+  {{ m.empty_state("Journal vide", "Les connexions, créations, modifications et suppressions apparaîtront ici.") }}
+  {% endif %}
+</section>
+{% endblock %}

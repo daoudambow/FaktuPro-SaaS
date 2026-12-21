@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Modifier ' ~ invoice.number if invoice else 'Nouvelle facture' }}{% endblock %}
+{% block page_title %}{{ 'Modifier la facture' if invoice else 'Nouvelle facture' }}{% endblock %}
+{% block page_subtitle %}{{ invoice.number ~ ' — brouillon' if invoice else 'Préparez votre facture en brouillon, puis validez-la pour envoyer et décompter le stock.' }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('invoices.detail', invoice_id=invoice.id) if invoice else url_for('invoices.index') }}">{{ icon('arrow-left', 17) }} Retour</a>
+{% endblock %}
+
+{% macro line_row(item, products) %}
+<tr class="line-row">
+  <td class="col-product">
+    <select class="input select line-product" name="product_id" data-line-product aria-label="Produit ou service">
+      <option value="">— Ligne libre —</option>
+      {% for p in products %}
+      <option value="{{ p.id }}" data-price="{{ p.price }}" data-name="{{ p.name }}" data-description="{{ p.description }}" data-unit="{{ p.unit }}" {{ 'selected' if item.product_id is not none and item.product_id != '' and item.product_id|string == p.id|string }}>{{ p.name }} — {{ p.price|fcfa }} / {{ p.unit }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td class="col-desc">
+    <input class="input" type="text" name="description" value="{{ item.description }}" maxlength="240" placeholder="Désignation de la ligne" aria-label="Description" data-line-description>
+  </td>
+  <td class="col-qty">
+    <input class="input line-qty" type="number" name="quantity" value="{{ item.quantity }}" min="1" step="1" inputmode="numeric" aria-label="Quantité" data-line-qty>
+  </td>
+  <td class="col-price">
+    <input class="input line-price" type="number" name="unit_price" value="{{ item.unit_price }}" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Prix unitaire" data-line-price>
+  </td>
+  <td class="col-total"><span class="line-total" data-line-total>{{ (item.quantity|int * item.unit_price|int)|fcfa }}</span></td>
+  <td class="col-remove">
+    <button type="button" class="icon-btn danger" data-remove-line aria-label="Supprimer la ligne" title="Supprimer la ligne">{{ icon('trash', 16) }}</button>
+  </td>
+</tr>
+{% endmacro %}
+
+{% block content %}
+{% set subtotal_ns = namespace(value=0) %}
+{% for item in items %}
+  {% set subtotal_ns.value = subtotal_ns.value + (item.quantity|int * item.unit_price|int) %}
+{% endfor %}
+{% set discount_raw = data.discount|default('0', true)|int %}
+{% set discount_applied = discount_raw if discount_raw < subtotal_ns.value else subtotal_ns.value %}
+{% if discount_applied < 0 %}{% set discount_applied = 0 %}{% endif %}
+{% set rate_raw = data.tax_rate|default('0', true)|float %}
+{% set taxable_raw = subtotal_ns.value - discount_applied %}
+{% set tax_raw = (taxable_raw * rate_raw / 100)|round(0, 'common')|int %}
+{% set total_raw = taxable_raw + tax_raw %}
+
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">Certaines informations sont incomplètes ou invalides. Corrigez les champs signalés ci-dessous.</p>
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('invoices.edit', invoice_id=invoice.id) if invoice else url_for('invoices.create') }}" class="form-card" id="invoice-form" data-invoice-form novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations de la facture</h2>
+        <p class="card-sub">Client, dates, TVA et remise éventuelle.</p>
+      </div>
+    </div>
+
+    <div class="form-grid form-grid-3">
+      <div class="field field-span-2">
+        <label for="client_id">Client <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('client_id') }}" id="client_id" name="client_id" required>
+          <option value="">— Sélectionner un client —</option>
+          {% for c in clients %}
+          <option value="{{ c.id }}" {{ 'selected' if data.client_id|string == c.id|string }}>{{ c.name }}{% if c.company %} — {{ c.company }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('client_id') %}
+        <p class="field-error">{{ errors.get('client_id') }}</p>
+        {% elif not clients %}
+        <p class="hint">Aucun client disponible. <a class="link" href="{{ url_for('clients.create') }}">Créez d'abord un client</a>.</p>
+        {% endif %}
+      </div>
+
+      <div class="field">
+        <label for="issue_date">Date de facture <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('issue_date') }}" type="date" id="issue_date" name="issue_date" value="{{ data.issue_date }}" required>
+        {% if errors.get('issue_date') %}<p class="field-error">{{ errors.get('issue_date') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="due_date">Date d'échéance <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('due_date') }}" type="date" id="due_date" name="due_date" value="{{ data.due_date }}" required>
+        {% if errors.get('due_date') %}<p class="field-error">{{ errors.get('due_date') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="tax_rate">Taux de TVA (%)</label>
+        <input class="input {{ 'input-error' if errors.get('tax_rate') }}" type="number" id="tax_rate" name="tax_rate" value="{{ data.tax_rate }}" min="0" max="100" step="0.01" inputmode="decimal" data-tax-rate>
+        {% if errors.get('tax_rate') %}<p class="field-error">{{ errors.get('tax_rate') }}</p>{% else %}<p class="hint">0 pour une facture sans TVA.</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="discount">Remise (FCFA)</label>
+        <input class="input {{ 'input-error' if errors.get('discount') }}" type="number" id="discount" name="discount" value="{{ data.discount }}" min="0" step="1" inputmode="numeric" data-discount>
+        {% if errors.get('discount') %}<p class="field-error">{{ errors.get('discount') }}</p>{% else %}<p class="hint">Montant déduit du sous-total, avant TVA.</p>{% endif %}
+      </div>
+
+      <div class="field field-span-2">
+        <label for="notes">Notes (visibles sur la facture)</label>
+        <textarea class="input textarea" id="notes" name="notes" rows="2" maxlength="1000" placeholder="Conditions particulières, référence de commande…">{{ data.notes }}</textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Lignes de facture</h2>
+        <p class="card-sub">Sélectionnez un produit pour préremplir la désignation et le prix, ou saisissez une ligne libre.</p>
+      </div>
+    </div>
+
+    {% if errors.get('items') %}
+    <div class="alert alert-error alert-inline" role="alert">
+      <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+      <p class="alert-text">{{ errors.get('items') }}</p>
+    </div>
+    {% endif %}
+
+    <div class="table-wrap lines-wrap">
+      <table class="table lines-table">
+        <thead>
+          <tr>
+            <th class="col-product">Produit / service</th>
+            <th class="col-desc">Description</th>
+            <th class="col-qty">Qté</th>
+            <th class="col-price">Prix unitaire</th>
+            <th class="col-total">Total</th>
+            <th class="col-remove"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody data-lines-body>
+          {% for item in items %}
+          {{ line_row(item, products) }}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="lines-foot">
+      <button type="button" class="btn btn-secondary btn-sm" data-add-line>{{ icon('plus', 16) }} Ajouter une ligne</button>
+      <span class="hint">60 lignes maximum par facture.</span>
+    </div>
+
+    <template id="line-template">
+      {{ line_row({'product_id': '', 'description': '', 'quantity': '1', 'unit_price': ''}, products) }}
+    </template>
+  </section>
+
+  <div class="invoice-bottom">
+    <div class="invoice-tip">
+      <span class="tip-icon">{{ icon('info', 18) }}</span>
+      <p>La facture est enregistrée en <strong>brouillon</strong>. Vous pourrez la modifier, puis la valider depuis sa fiche : le stock des produits sera alors décompté et le statut passera à « Envoyée ».</p>
+    </div>
+
+    <section class="card summary-card">
+      <h2>Récapitulatif</h2>
+      <dl class="summary-list">
+        <div><dt>Sous-total</dt><dd data-summary="subtotal">{{ subtotal_ns.value|fcfa }}</dd></div>
+        <div><dt>Remise</dt><dd data-summary="discount">- {{ discount_applied|fcfa }}</dd></div>
+        <div><dt>TVA (<span data-summary="rate">{{ data.tax_rate }}</span> %)</dt><dd data-summary="tax">{{ tax_raw|fcfa }}</dd></div>
+        <div class="summary-total"><dt>Total TTC</dt><dd data-summary="total">{{ total_raw|fcfa }}</dd></div>
+      </dl>
+      <div class="summary-actions">
+        <a class="btn btn-ghost" href="{{ url_for('invoices.detail', invoice_id=invoice.id) if invoice else url_for('invoices.index') }}">Annuler</a>
+        <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} {{ 'Enregistrer les modifications' if invoice else 'Enregistrer le brouillon' }}</button>
+      </div>
+    </section>
+  </div>
+</form>
+{% endblock %}

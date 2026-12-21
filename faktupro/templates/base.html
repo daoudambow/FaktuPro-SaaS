@@ -1,0 +1,108 @@
+{% from "_icons.html" import icon %}
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}FaktuPro{% endblock %} · FaktuPro</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body class="{% if g.user %}app-body{% else %}public-body{% endif %} {% block body_class %}{% endblock %}">
+{% if g.user %}
+<div class="app-shell">
+  <aside class="sidebar" id="app-sidebar" aria-label="Navigation principale">
+    <div class="sidebar-brand">
+      <a href="{{ url_for('main.dashboard') }}" class="brand">
+        <span class="brand-mark">{{ icon('wallet', 20) }}</span>
+        <span class="brand-text">Faktu<span>Pro</span></span>
+      </a>
+      <button type="button" class="icon-btn sidebar-close" data-sidebar-close aria-label="Fermer le menu">{{ icon('x', 20) }}</button>
+    </div>
+
+    <nav class="nav">
+      <p class="nav-label">Pilotage</p>
+      <a class="nav-link {{ 'active' if request.endpoint == 'main.dashboard' }}" href="{{ url_for('main.dashboard') }}">
+        {{ icon('dashboard') }}<span>Tableau de bord</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('invoices.') }}" href="{{ url_for('invoices.index') }}">
+        {{ icon('invoice') }}<span>Factures</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('payments.') }}" href="{{ url_for('payments.payments_index') }}">
+        {{ icon('payment') }}<span>Paiements</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('clients.') }}" href="{{ url_for('clients.index') }}">
+        {{ icon('clients') }}<span>Clients</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('products.') }}" href="{{ url_for('products.index') }}">
+        {{ icon('products') }}<span>Produits &amp; services</span>
+        {% if low_stock_count %}
+        <span class="nav-count" title="{{ low_stock_count }} alerte(s) de stock">{{ low_stock_count }}</span>
+        {% endif %}
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('reports.') }}" href="{{ url_for('reports.index') }}">
+        {{ icon('reports') }}<span>Rapports</span>
+      </a>
+
+      {% if g.user.role == 'admin' %}
+      <p class="nav-label">Administration</p>
+      <a class="nav-link {{ 'active' if request.endpoint in ('admin.users', 'admin.user_create', 'admin.user_edit') }}" href="{{ url_for('admin.users') }}">
+        {{ icon('users') }}<span>Utilisateurs</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint == 'admin.journal' }}" href="{{ url_for('admin.journal') }}">
+        {{ icon('journal') }}<span>Journal d'activité</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint == 'admin.settings' }}" href="{{ url_for('admin.settings') }}">
+        {{ icon('settings') }}<span>Paramètres</span>
+      </a>
+      {% endif %}
+    </nav>
+
+    <div class="sidebar-foot">
+      <a class="user-chip" href="{{ url_for('auth.profile') }}" title="Mon profil">
+        <span class="avatar">{{ g.user.name|initials }}</span>
+        <span class="user-chip-text">
+          <strong>{{ g.user.name }}</strong>
+          <small>{{ 'Administrateur' if g.user.role == 'admin' else 'Agent' }}</small>
+        </span>
+      </a>
+      <form method="post" action="{{ url_for('auth.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="logout-btn" title="Se déconnecter">{{ icon('logout', 18) }}<span>Déconnexion</span></button>
+      </form>
+    </div>
+  </aside>
+
+  <div class="sidebar-backdrop" data-sidebar-close></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="icon-btn topbar-burger" data-sidebar-toggle aria-label="Ouvrir le menu" aria-controls="app-sidebar">{{ icon('menu', 22) }}</button>
+      <div class="topbar-heading">
+        <h1>{% block page_title %}Tableau de bord{% endblock %}</h1>
+        <div class="topbar-sub">{% block page_subtitle %}{% endblock %}</div>
+      </div>
+      <div class="topbar-actions">{% block topbar_actions %}{% endblock %}</div>
+    </header>
+
+    <main class="page">
+      {% include "_flashes.html" %}
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="app-footer">
+      <span><strong>FaktuPro</strong> — facturation, clients &amp; stock</span>
+      <span>Données stockées localement (SQLite)</span>
+    </footer>
+  </div>
+</div>
+{% else %}
+<main class="public-shell">
+  {% include "_flashes.html" %}
+  {% block public_content %}{% endblock %}
+</main>
+{% endif %}
+</body>
+</html>

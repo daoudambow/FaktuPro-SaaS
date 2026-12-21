@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Produits &amp; services{% endblock %}
+{% block page_title %}Produits &amp; services{% endblock %}
+{% block page_subtitle %}{{ total }} article{{ 's' if total != 1 }} dans le catalogue{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('products.create') }}">{{ icon('plus', 17) }} Nouveau produit</a>
+{% endblock %}
+
+{% block content %}
+<div class="toolbar toolbar-wrap">
+  <div class="tabs" role="tablist" aria-label="Filtrer le catalogue">
+    {% set tabs = [('all', 'Tous'), ('low', 'Stock bas'), ('out', 'En rupture'), ('services', 'Services'), ('inactive', 'Inactifs')] %}
+    {% for key, label in tabs %}
+    <a class="tab {{ 'active' if stock_filter == key }}" href="{{ url_for('products.index', stock=key if key != 'all' else None, q=q or None) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form class="search-form" method="get" action="{{ url_for('products.index') }}" role="search">
+    {% if stock_filter != 'all' %}<input type="hidden" name="stock" value="{{ stock_filter }}">{% endif %}
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, code, catégorie…" aria-label="Rechercher un produit">
+    </span>
+    <button class="btn btn-secondary" type="submit">Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('products.index', stock=stock_filter if stock_filter != 'all' else None) }}">Réinitialiser</a>{% endif %}
+  </form>
+</div>
+
+<section class="card">
+  {% if products %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Produit / service</th>
+          <th>Type</th>
+          <th class="num">Prix de vente</th>
+          <th>Stock</th>
+          <th>Statut</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+        <tr>
+          <td>
+            <div class="cell-entity">
+              <span class="avatar avatar-sm">{{ p.name|initials }}</span>
+              <div>
+                <a class="link strong" href="{{ url_for('products.edit', product_id=p.id) }}">{{ p.name }}</a>
+                <div class="muted small">
+                  {{ p.sku or 'Sans code' }}{% if p.category %} · {{ p.category }}{% endif %}
+                </div>
+              </div>
+            </div>
+          </td>
+          <td>
+            {% if p.is_service %}
+            <span class="badge badge-service">Service</span>
+            {% else %}
+            <span class="badge badge-product">Produit</span>
+            {% endif %}
+          </td>
+          <td class="num nowrap">
+            <strong>{{ p.price|fcfa }}</strong>
+            {% if not p.is_service and p.cost %}
+            <div class="muted small">Coût : {{ p.cost|fcfa }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if p.is_service %}
+            <span class="muted">Non suivi</span>
+            {% elif p.stock == 0 %}
+            <span class="badge badge-cancelled">Rupture</span>
+            {% elif p.stock <= p.stock_alert %}
+            <span class="badge badge-partial">{{ p.stock }} {{ p.unit }}</span>
+            <div class="muted small">Seuil : {{ p.stock_alert }}</div>
+            {% else %}
+            <span class="stock-ok">{{ p.stock }} {{ p.unit }}</span>
+            <div class="muted small">Seuil : {{ p.stock_alert }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if p.is_active %}
+            <span class="badge badge-paid">Actif</span>
+            {% else %}
+            <span class="badge badge-draft">Inactif</span>
+            {% endif %}
+          </td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('products.edit', product_id=p.id) }}">{{ icon('edit', 15) }} Modifier</a>
+              <form method="post" action="{{ url_for('products.delete', product_id=p.id) }}" data-confirm="Supprimer « {{ p.name }} » du catalogue ? Cette action est définitive.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer">{{ icon('trash', 15) }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {% set args = {'q': q, 'stock': stock_filter} if q else {'stock': stock_filter} %}
+    {{ m.pager(page, pages, url_for('products.index', page=page - 1, **args), url_for('products.index', page=page + 1, **args)) }}
+  </div>
+  {% endif %}
+  {% elif q or stock_filter != 'all' %}
+  {{ m.empty_state("Aucun résultat", "Aucun produit ne correspond à ces critères. Modifiez la recherche ou le filtre.") }}
+  {% else %}
+  {{ m.empty_state("Catalogue vide", "Ajoutez vos produits et services pour les sélectionner ensuite dans vos factures.") }}
+  <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('products.create') }}">{{ icon('plus', 17) }} Ajouter un produit</a></div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Mon profil{% endblock %}
+{% block page_title %}Mon profil{% endblock %}
+{% block page_subtitle %}Gérez vos informations personnelles et la sécurité de votre compte.{% endblock %}
+
+{% block content %}
+<div class="grid grid-2 align-start">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations personnelles</h2>
+        <p class="card-sub">Nom affiché dans le journal d'activité et sur les documents.</p>
+      </div>
+    </div>
+
+    <div class="profile-head">
+      <span class="avatar avatar-lg">{{ profile.name|initials }}</span>
+      <div>
+        <strong class="profile-name">{{ profile.name }}</strong>
+        <div class="muted small">{{ profile.email }} · {{ 'Administrateur' if profile.role == 'admin' else 'Agent' }}</div>
+      </div>
+    </div>
+
+    <dl class="meta-grid">
+      <div><dt>Rôle</dt><dd>{{ 'Administrateur' if profile.role == 'admin' else 'Agent' }}</dd></div>
+      <div><dt>Compte créé le</dt><dd>{{ profile.created_at|datetimefr }}</dd></div>
+      <div><dt>Dernière connexion</dt><dd>{{ profile.last_login|datetimefr }}</dd></div>
+    </dl>
+
+    <form method="post" action="{{ url_for('auth.profile_update') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="name">Nom complet</label>
+        <input class="input" type="text" id="name" name="name" value="{{ profile.name }}" maxlength="120" required autocomplete="name">
+      </div>
+      <div class="field">
+        <label for="email">Adresse e-mail</label>
+        <input class="input" type="email" id="email" value="{{ profile.email }}" disabled>
+        <p class="hint">Seul un administrateur peut modifier votre adresse e-mail depuis la gestion des utilisateurs.</p>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Enregistrer les modifications</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Changer le mot de passe</h2>
+        <p class="card-sub">Par sécurité, vos autres sessions seront déconnectées.</p>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('auth.profile_password') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="current_password">Mot de passe actuel</label>
+        <input class="input" type="password" id="current_password" name="current_password" autocomplete="current-password" required>
+      </div>
+      <div class="field">
+        <label for="new_password">Nouveau mot de passe</label>
+        <div class="input-with-btn">
+          <input class="input" type="password" id="new_password" name="new_password" autocomplete="new-password" required>
+          <button type="button" class="input-btn" data-toggle-password="#new_password">Afficher</button>
+        </div>
+        <p class="hint">8 caractères minimum, avec au moins une lettre et un chiffre.</p>
+      </div>
+      <div class="field">
+        <label for="confirm_password">Confirmer le nouveau mot de passe</label>
+        <input class="input" type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-secondary">{{ icon('key', 17) }} Modifier le mot de passe</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

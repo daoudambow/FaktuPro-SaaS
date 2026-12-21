@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Paramètres{% endblock %}
+{% block page_title %}Paramètres{% endblock %}
+{% block page_subtitle %}Informations de votre entreprise utilisées sur les factures et valeurs par défaut de facturation.{% endblock %}
+
+{% block content %}
+<form method="post" action="{{ url_for('admin.settings') }}" class="form-card" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Identité de l'entreprise</h2>
+        <p class="card-sub">Nom, forme juridique et logo affichés en en-tête de vos factures imprimées.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="company_name">Nom de l'entreprise <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('company_name') }}" type="text" id="company_name" name="company_name" value="{{ data.company_name }}" maxlength="120" required>
+        {% if errors.get('company_name') %}<p class="field-error">{{ errors.get('company_name') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="company_legal_form">Forme juridique</label>
+        <input class="input" type="text" id="company_legal_form" name="company_legal_form" value="{{ data.company_legal_form }}" maxlength="60" placeholder="SARL, SA, EI, GIE…">
+      </div>
+      <div class="field">
+        <label for="company_capital">Capital social</label>
+        <input class="input" type="text" id="company_capital" name="company_capital" value="{{ data.company_capital }}" maxlength="60" placeholder="1 000 000 FCFA">
+      </div>
+      <div class="field">
+        <label for="company_slogan">Slogan</label>
+        <input class="input" type="text" id="company_slogan" name="company_slogan" value="{{ data.company_slogan }}" maxlength="160" placeholder="Votre partenaire de confiance">
+      </div>
+      <div class="field field-full">
+        <label for="company_logo">Logo</label>
+        {% if data.company_logo %}
+        <div class="logo-current">
+          <img class="logo-preview" src="{{ url_for('main.branding_logo', v=data.company_logo) }}" alt="Logo de l'entreprise">
+          <label class="checkbox">
+            <input type="checkbox" name="remove_logo" value="1">
+            <span><strong>Supprimer le logo actuel</strong><small>Un nouveau fichier envoyé remplace automatiquement l'ancien logo.</small></span>
+          </label>
+        </div>
+        {% endif %}
+        <input class="input {{ 'input-error' if errors.get('company_logo') }}" type="file" id="company_logo" name="company_logo" accept="image/png,image/jpeg,image/webp">
+        {% if errors.get('company_logo') %}<p class="field-error">{{ errors.get('company_logo') }}</p>{% else %}<p class="hint">PNG, JPG ou WebP, 1 Mo maximum. Affiché sur la facture imprimée à la place de l'initiale.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Coordonnées</h2>
+        <p class="card-sub">Adresse, téléphone, e-mail et site web utilisés sur les documents.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field field-full">
+        <label for="company_address">Adresse</label>
+        <input class="input" type="text" id="company_address" name="company_address" value="{{ data.company_address }}" maxlength="240" placeholder="Rue, quartier…">
+      </div>
+      <div class="field">
+        <label for="company_city">Ville</label>
+        <input class="input" type="text" id="company_city" name="company_city" value="{{ data.company_city }}" maxlength="80" placeholder="Dakar">
+      </div>
+      <div class="field">
+        <label for="company_country">Pays</label>
+        <input class="input" type="text" id="company_country" name="company_country" value="{{ data.company_country }}" maxlength="80" placeholder="Sénégal">
+      </div>
+      <div class="field">
+        <label for="company_phone">Téléphone</label>
+        <input class="input" type="tel" id="company_phone" name="company_phone" value="{{ data.company_phone }}" maxlength="40" placeholder="+221 33 000 00 00">
+      </div>
+      <div class="field">
+        <label for="company_whatsapp">WhatsApp</label>
+        <input class="input" type="tel" id="company_whatsapp" name="company_whatsapp" value="{{ data.company_whatsapp }}" maxlength="40" placeholder="+221 77 000 00 00">
+      </div>
+      <div class="field">
+        <label for="company_email">E-mail</label>
+        <input class="input {{ 'input-error' if errors.get('company_email') }}" type="email" id="company_email" name="company_email" value="{{ data.company_email }}" maxlength="160" placeholder="contact@entreprise.com">
+        {% if errors.get('company_email') %}<p class="field-error">{{ errors.get('company_email') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="company_website">Site web</label>
+        <input class="input {{ 'input-error' if errors.get('company_website') }}" type="text" id="company_website" name="company_website" value="{{ data.company_website }}" maxlength="200" placeholder="www.entreprise.com">
+        {% if errors.get('company_website') %}<p class="field-error">{{ errors.get('company_website') }}</p>{% else %}<p class="hint">Le préfixe https:// est ajouté automatiquement si besoin.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations légales et bancaires</h2>
+        <p class="card-sub">Numéros d'identification et coordonnées de règlement imprimés sur les factures.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="company_ninea">NINEA</label>
+        <input class="input" type="text" id="company_ninea" name="company_ninea" value="{{ data.company_ninea }}" maxlength="60">
+      </div>
+      <div class="field">
+        <label for="company_rccm">RCCM</label>
+        <input class="input" type="text" id="company_rccm" name="company_rccm" value="{{ data.company_rccm }}" maxlength="60">
+      </div>
+      <div class="field field-full">
+        <label for="company_bank">Coordonnées bancaires</label>
+        <textarea class="input textarea" id="company_bank" name="company_bank" rows="2" maxlength="200" placeholder="Banque, code IBAN / RIB ou numéro de compte Mobile Money…">{{ data.company_bank }}</textarea>
+        <p class="hint">Affichées sur la facture imprimée pour faciliter le règlement par vos clients. Laissez vide pour masquer ce bloc.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Facturation</h2>
+        <p class="card-sub">Numérotation, TVA, délais et mentions par défaut. Devise : FCFA.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="invoice_prefix">Préfixe des numéros de facture <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('invoice_prefix') }}" type="text" id="invoice_prefix" name="invoice_prefix" value="{{ data.invoice_prefix }}" maxlength="10" required>
+        {% if errors.get('invoice_prefix') %}<p class="field-error">{{ errors.get('invoice_prefix') }}</p>{% else %}<p class="hint">Exemple : FAC → FAC-2026-0001.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="default_tax_rate">Taux de TVA par défaut (%)</label>
+        <input class="input {{ 'input-error' if errors.get('default_tax_rate') }}" type="number" id="default_tax_rate" name="default_tax_rate" value="{{ data.default_tax_rate }}" min="0" max="100" step="0.01" inputmode="decimal">
+        {% if errors.get('default_tax_rate') %}<p class="field-error">{{ errors.get('default_tax_rate') }}</p>{% else %}<p class="hint">0 si vous ne facturez pas de TVA.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="payment_terms_days">Délai de paiement (jours)</label>
+        <input class="input {{ 'input-error' if errors.get('payment_terms_days') }}" type="number" id="payment_terms_days" name="payment_terms_days" value="{{ data.payment_terms_days }}" min="0" max="365" step="1" inputmode="numeric">
+        {% if errors.get('payment_terms_days') %}<p class="field-error">{{ errors.get('payment_terms_days') }}</p>{% else %}<p class="hint">Utilisé pour calculer l'échéance proposée sur une nouvelle facture.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="default_payment_method">Mode de paiement par défaut</label>
+        <select class="input select {{ 'input-error' if errors.get('default_payment_method') }}" id="default_payment_method" name="default_payment_method">
+          {% for method in payment_methods %}
+          <option value="{{ method }}" {{ 'selected' if data.default_payment_method == method }}>{{ method }}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('default_payment_method') %}<p class="field-error">{{ errors.get('default_payment_method') }}</p>{% else %}<p class="hint">Présélectionné dans le formulaire d'enregistrement d'un paiement.</p>{% endif %}
+      </div>
+      <div class="field field-full">
+        <label for="invoice_notes">Notes par défaut sur une nouvelle facture</label>
+        <textarea class="input textarea" id="invoice_notes" name="invoice_notes" rows="2" maxlength="1000" placeholder="Référence de commande, conditions particulières…">{{ data.invoice_notes }}</textarea>
+        <p class="hint">Préremplies dans le champ « Notes » lors de la création d'une facture (modifiables au cas par cas).</p>
+      </div>
+      <div class="field field-full">
+        <label for="invoice_terms">Conditions de règlement / mentions légales</label>
+        <textarea class="input textarea" id="invoice_terms" name="invoice_terms" rows="3" maxlength="1000" placeholder="Paiement à réception. Tout retard de paiement pourra entraîner des pénalités…">{{ data.invoice_terms }}</textarea>
+        <p class="hint">Bloc affiché sur la facture imprimée, avant le pied de page.</p>
+      </div>
+      <div class="field field-full">
+        <label for="invoice_footer">Mention de pied de facture</label>
+        <textarea class="input textarea" id="invoice_footer" name="invoice_footer" rows="2" maxlength="400">{{ data.invoice_footer }}</textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Stock</h2>
+        <p class="card-sub">Valeurs par défaut appliquées aux nouveaux produits.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="default_stock_alert">Seuil d'alerte de stock par défaut</label>
+        <input class="input {{ 'input-error' if errors.get('default_stock_alert') }}" type="number" id="default_stock_alert" name="default_stock_alert" value="{{ data.default_stock_alert }}" min="0" max="1000000" step="1" inputmode="numeric">
+        {% if errors.get('default_stock_alert') %}<p class="field-error">{{ errors.get('default_stock_alert') }}</p>{% else %}<p class="hint">Un produit est signalé en alerte lorsque son stock est inférieur ou égal à ce seuil.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="form-actions form-actions-sticky">
+    <a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">Annuler</a>
+    <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Enregistrer les paramètres</button>
+  </div>
+</form>
+{% endblock %}

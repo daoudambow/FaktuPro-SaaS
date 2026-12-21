@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Facture {{ invoice.number }} · {{ settings.company_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body class="print-body">
+<div class="print-toolbar no-print">
+  <a class="btn btn-ghost" href="{{ url_for('invoices.detail', invoice_id=invoice.id) }}">← Retour à la facture</a>
+  <div class="print-toolbar-right">
+    <span class="muted small">Astuce : choisissez « Enregistrer au format PDF » dans la boîte d'impression.</span>
+    <button type="button" class="btn btn-primary" data-print>Imprimer / PDF</button>
+  </div>
+</div>
+
+<article class="print-page">
+  {% if invoice.status == 'draft' %}
+  <div class="print-banner print-banner-draft">BROUILLON — cette facture n'est pas encore validée.</div>
+  {% elif invoice.status == 'cancelled' %}
+  <div class="print-banner print-banner-cancelled">FACTURE ANNULÉE</div>
+  {% endif %}
+
+  <header class="print-header">
+    <div class="print-company">
+      {% if settings.company_logo %}
+      <img class="print-logo-img" src="{{ url_for('main.branding_logo') }}" alt="Logo {{ settings.company_name }}">
+      {% else %}
+      <div class="print-logo">{{ settings.company_name[:1]|upper }}</div>
+      {% endif %}
+      <div>
+        <h1>{{ settings.company_name }}</h1>
+        {% if settings.company_slogan %}<p class="print-slogan">{{ settings.company_slogan }}</p>{% endif %}
+        {% set legal = [
+          settings.company_legal_form,
+          ('Capital ' ~ settings.company_capital) if settings.company_capital else '',
+          ('NINEA ' ~ settings.company_ninea) if settings.company_ninea else '',
+          ('RCCM ' ~ settings.company_rccm) if settings.company_rccm else ''
+        ]|select|join(' · ') %}
+        {% if legal %}<p>{{ legal }}</p>{% endif %}
+        {% set place = [settings.company_address, settings.company_city, settings.company_country]|select|join(' · ') %}
+        {% if place or settings.company_phone or settings.company_whatsapp %}
+        <p>
+          {% if place %}{{ place }}{% endif %}
+          {% if settings.company_phone %}{% if place %} · {% endif %}Tél. {{ settings.company_phone }}{% endif %}
+          {% if settings.company_whatsapp %}{% if place or settings.company_phone %} · {% endif %}WhatsApp {{ settings.company_whatsapp }}{% endif %}
+        </p>
+        {% endif %}
+        {% if settings.company_email or settings.company_website %}
+        <p>
+          {% if settings.company_email %}{{ settings.company_email }}{% endif %}
+          {% if settings.company_website %}{% if settings.company_email %} · {% endif %}{{ settings.company_website }}{% endif %}
+        </p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="print-doc">
+      <span class="print-doc-type">Facture</span>
+      <strong class="print-doc-number">{{ invoice.number }}</strong>
+      <span class="badge badge-{{ invoice.status }}">{{ invoice.status|status_label }}</span>
+    </div>
+  </header>
+
+  <section class="print-parties">
+    <div class="print-client">
+      <p class="print-label">Facturé à</p>
+      <p class="print-client-name">{{ invoice.client_name }}</p>
+      {% if invoice.client_company %}<p>{{ invoice.client_company }}</p>{% endif %}
+      {% if invoice.client_address %}<p>{{ invoice.client_address }}{% if invoice.client_city %}, {{ invoice.client_city }}{% endif %}</p>{% elif invoice.client_city %}<p>{{ invoice.client_city }}</p>{% endif %}
+      {% if invoice.client_phone %}<p>Tél. {{ invoice.client_phone }}</p>{% endif %}
+      {% if invoice.client_email %}<p>{{ invoice.client_email }}</p>{% endif %}
+      {% if invoice.client_ninea %}<p>NINEA : {{ invoice.client_ninea }}</p>{% endif %}
+    </div>
+    <div class="print-facts">
+      <p><span>Date de facture</span><strong>{{ invoice.issue_date|datefr }}</strong></p>
+      <p><span>Date d'échéance</span><strong>{{ invoice.due_date|datefr }}</strong></p>
+      <p><span>Règlement</span><strong>{% if remaining <= 0 and invoice.status == 'paid' %}Soldée{% elif invoice.status == 'cancelled' %}Annulée{% else %}{{ remaining|fcfa }}{% endif %}</strong></p>
+    </div>
+  </section>
+
+  <table class="print-table">
+    <thead>
+      <tr>
+        <th class="col-index">#</th>
+        <th>Désignation</th>
+        <th class="right">Qté</th>
+        <th class="right">Prix unitaire</th>
+        <th class="right">Montant</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td class="col-index">{{ loop.index }}</td>
+        <td><strong>{{ item.description }}</strong></td>
+        <td class="right">{{ item.quantity }}</td>
+        <td class="right">{{ item.unit_price|fcfa }}</td>
+        <td class="right">{{ item.line_total|fcfa }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <section class="print-bottom">
+    <div class="print-words">
+      <p class="print-label">Montant en lettres</p>
+      <p class="print-words-value">Arrêtée la présente facture à la somme de <strong>{{ amount_words }} francs CFA</strong>.</p>
+
+      {% if payments %}
+      <div class="print-payments">
+        <p class="print-label">Paiements reçus</p>
+        <ul>
+          {% for p in payments %}
+          <li>{{ p.paid_at|datefr }} — {{ p.amount|fcfa }} ({{ p.method }}){% if p.reference %} · réf. {{ p.reference }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
+      {% if settings.company_bank %}
+      <div class="print-bank">
+        <p class="print-label">Coordonnées bancaires</p>
+        <p>{{ settings.company_bank }}</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <table class="print-totals">
+      <tr><td>Sous-total</td><td>{{ invoice.subtotal|fcfa }}</td></tr>
+      {% if invoice.discount %}<tr><td>Remise</td><td>- {{ invoice.discount|fcfa }}</td></tr>{% endif %}
+      <tr><td>TVA ({{ invoice.tax_rate }} %)</td><td>{{ invoice.tax_amount|fcfa }}</td></tr>
+      <tr class="grand"><td>Total TTC</td><td>{{ invoice.total|fcfa }}</td></tr>
+      {% if invoice.amount_paid %}
+      <tr><td>Déjà payé</td><td>- {{ invoice.amount_paid|fcfa }}</td></tr>
+      <tr class="grand due"><td>Reste à payer</td><td>{{ remaining|fcfa }}</td></tr>
+      {% endif %}
+    </table>
+  </section>
+
+  {% if invoice.notes %}
+  <section class="print-notes">
+    <p class="print-label">Notes</p>
+    <p>{{ invoice.notes }}</p>
+  </section>
+  {% endif %}
+
+  {% if settings.invoice_terms %}
+  <section class="print-notes print-terms">
+    <p class="print-label">Conditions de règlement</p>
+    <p>{{ settings.invoice_terms }}</p>
+  </section>
+  {% endif %}
+
+  <footer class="print-footer">
+    <p>{{ settings.invoice_footer }}</p>
+    <p class="print-footer-meta">{{ settings.company_name }} · Facture {{ invoice.number }}{% if settings.company_email %} · {{ settings.company_email }}{% endif %}{% if settings.company_phone %} · {{ settings.company_phone }}{% endif %}{% if settings.company_website %} · {{ settings.company_website }}{% endif %}</p>
+  </footer>
+</article>
+</body>
+</html>

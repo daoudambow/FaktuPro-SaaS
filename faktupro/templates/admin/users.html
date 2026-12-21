@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Utilisateurs{% endblock %}
+{% block page_title %}Utilisateurs{% endblock %}
+{% block page_subtitle %}Gérez les comptes et les droits d'accès à l'application.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('admin.user_create') }}">{{ icon('plus', 17) }} Nouvel utilisateur</a>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  {% if users %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Utilisateur</th>
+          <th>Rôle</th>
+          <th>Statut</th>
+          <th>Dernière connexion</th>
+          <th>Créé le</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td>
+            <div class="cell-entity">
+              <span class="avatar avatar-sm">{{ u.name|initials }}</span>
+              <div>
+                <span class="strong">{{ u.name }}</span>
+                {% if u.id == g.user.id %}<span class="badge badge-service">Vous</span>{% endif %}
+                <div class="muted small">{{ u.email }}</div>
+              </div>
+            </div>
+          </td>
+          <td>
+            {% if u.role == 'admin' %}
+            <span class="badge badge-admin">{{ roles.get(u.role, u.role) }}</span>
+            {% else %}
+            <span class="badge badge-agent">{{ roles.get(u.role, u.role) }}</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if u.is_active %}
+            <span class="badge badge-paid">Actif</span>
+            {% else %}
+            <span class="badge badge-draft">Désactivé</span>
+            {% endif %}
+          </td>
+          <td class="nowrap">{{ u.last_login|datetimefr }}</td>
+          <td class="nowrap">{{ u.created_at|datefr }}</td>
+          <td class="actions-col">
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.user_edit', user_id=u.id) }}">{{ icon('edit', 15) }} Modifier</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucun utilisateur", "Créez un premier utilisateur pour accéder à l'application.") }}
+  {% endif %}
+</section>
+{% endblock %}

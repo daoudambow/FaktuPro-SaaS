@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Modifier' if product else 'Nouveau' }} produit{% endblock %}
+{% block page_title %}{{ 'Modifier le produit' if product else 'Nouveau produit' }}{% endblock %}
+{% block page_subtitle %}{{ 'Mettez à jour « ' ~ product.name ~ ' ».' if product else 'Ajoutez un produit ou un service à votre catalogue.' }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('products.index') }}">{{ icon('arrow-left', 17) }} Catalogue</a>
+{% endblock %}
+
+{% block content %}
+<form method="post" action="{{ url_for('products.edit', product_id=product.id) if product else url_for('products.create') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations générales</h2>
+        <p class="card-sub">Nom, référence et description de l'article.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="name">Nom du produit ou service <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('name') }}" type="text" id="name" name="name" value="{{ data.name }}" maxlength="160" placeholder="Ex. Ordinateur portable pro 14&quot;" required autofocus>
+        {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="sku">Code / SKU</label>
+        <input class="input {{ 'input-error' if errors.get('sku') }}" type="text" id="sku" name="sku" value="{{ data.sku }}" maxlength="40" placeholder="Ex. PRD-101">
+        {% if errors.get('sku') %}<p class="field-error">{{ errors.get('sku') }}</p>{% else %}<p class="hint">Facultatif, mais unique s'il est renseigné.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="category">Catégorie</label>
+        <input class="input" type="text" id="category" name="category" value="{{ data.category }}" maxlength="80" placeholder="Ex. Informatique, Services…">
+      </div>
+      <div class="field">
+        <label for="unit">Unité</label>
+        <input class="input" type="text" id="unit" name="unit" value="{{ data.unit }}" maxlength="30" placeholder="pièce, jour, forfait…">
+      </div>
+      <div class="field field-full">
+        <label for="description">Description</label>
+        <textarea class="input textarea" id="description" name="description" rows="3" maxlength="1000" placeholder="Caractéristiques, détails de la prestation…">{{ data.description }}</textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Tarification &amp; stock</h2>
+        <p class="card-sub">Les montants sont exprimés en FCFA (nombres entiers).</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="price">Prix de vente (FCFA) <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('price') }}" type="number" id="price" name="price" value="{{ data.price }}" min="0" step="1" inputmode="numeric" placeholder="0" required>
+        {% if errors.get('price') %}<p class="field-error">{{ errors.get('price') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="cost">Coût d'achat (FCFA)</label>
+        <input class="input {{ 'input-error' if errors.get('cost') }}" type="number" id="cost" name="cost" value="{{ data.cost }}" min="0" step="1" inputmode="numeric" placeholder="0">
+        {% if errors.get('cost') %}<p class="field-error">{{ errors.get('cost') }}</p>{% else %}<p class="hint">Utilisé pour estimer votre marge.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="stock">Stock disponible</label>
+        <input class="input {{ 'input-error' if errors.get('stock') }}" type="number" id="stock" name="stock" value="{{ data.stock }}" min="0" step="1" inputmode="numeric">
+        {% if errors.get('stock') %}<p class="field-error">{{ errors.get('stock') }}</p>{% else %}<p class="hint">Ignoré pour les services.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="stock_alert">Seuil d'alerte de stock</label>
+        <input class="input {{ 'input-error' if errors.get('stock_alert') }}" type="number" id="stock_alert" name="stock_alert" value="{{ data.stock_alert }}" min="0" step="1" inputmode="numeric">
+        {% if errors.get('stock_alert') %}<p class="field-error">{{ errors.get('stock_alert') }}</p>{% else %}<p class="hint">Une alerte s'affiche dès que le stock atteint ce seuil.</p>{% endif %}
+      </div>
+      <div class="field field-full">
+        <div class="check-row">
+          <label class="checkbox">
+            <input type="checkbox" name="is_service" value="1" {% if data.is_service %}checked{% endif %}>
+            <span><strong>Il s'agit d'un service</strong><small>Le stock n'est pas suivi pour les prestations.</small></span>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="is_active" value="1" {% if data.is_active %}checked{% endif %}>
+            <span><strong>Article actif</strong><small>Visible dans le formulaire de création de facture.</small></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="form-actions form-actions-sticky">
+    <a class="btn btn-ghost" href="{{ url_for('products.index') }}">Annuler</a>
+    <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} {{ 'Enregistrer les modifications' if product else 'Ajouter au catalogue' }}</button>
+  </div>
+</form>
+{% endblock %}

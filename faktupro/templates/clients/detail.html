@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}{{ client.name }}{% endblock %}
+{% block page_title %}{{ client.name }}{% endblock %}
+{% block page_subtitle %}{{ client.company or 'Client' }} — fiche client{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('clients.index') }}">{{ icon('arrow-left', 17) }} Clients</a>
+<a class="btn btn-secondary" href="{{ url_for('clients.edit', client_id=client.id) }}">{{ icon('edit', 17) }} Modifier</a>
+<a class="btn btn-primary" href="{{ url_for('invoices.create', client_id=client.id) }}">{{ icon('plus', 17) }} Nouvelle facture</a>
+{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <section class="card">
+    <div class="profile-head">
+      <span class="avatar avatar-lg">{{ client.name|initials }}</span>
+      <div>
+        <strong class="profile-name">{{ client.name }}</strong>
+        <div class="muted">{{ client.company or 'Particulier' }}</div>
+      </div>
+    </div>
+
+    <dl class="info-grid">
+      <div><dt>E-mail</dt><dd>{{ client.email or '—' }}</dd></div>
+      <div><dt>Téléphone</dt><dd>{{ client.phone or '—' }}</dd></div>
+      <div><dt>Adresse</dt><dd>{{ client.address or '—' }}</dd></div>
+      <div><dt>Ville</dt><dd>{{ client.city or '—' }}</dd></div>
+      <div><dt>NINEA</dt><dd>{{ client.ninea or '—' }}</dd></div>
+      <div><dt>Client depuis</dt><dd>{{ client.created_at|datefr }}</dd></div>
+    </dl>
+
+    {% if client.notes %}
+    <div class="note-box">
+      <h3>Notes internes</h3>
+      <p>{{ client.notes }}</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="stack">
+    <div class="mini-stats">
+      <article class="mini-stat">
+        <span class="mini-stat-label">Total facturé</span>
+        <strong class="mini-stat-value">{{ stats.invoiced|fcfa }}</strong>
+        <span class="muted small">Factures envoyées, partielles ou payées</span>
+      </article>
+      <article class="mini-stat">
+        <span class="mini-stat-label">Reste dû</span>
+        <strong class="mini-stat-value {{ 'text-warning' if stats.due }}">{{ stats.due|fcfa }}</strong>
+        <span class="muted small">Sur les factures en attente</span>
+      </article>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Factures du client</h2>
+          <p class="card-sub">Les 30 factures les plus récentes</p>
+        </div>
+        <a class="link" href="{{ url_for('invoices.index', q=client.name) }}">Toutes les factures</a>
+      </div>
+      {% if invoices %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Numéro</th>
+              <th>Date</th>
+              <th>Échéance</th>
+              <th class="num">Total</th>
+              <th class="num">Reste</th>
+              <th>Statut</th>
+              <th class="actions-col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for inv in invoices %}
+            <tr>
+              <td><a class="link strong" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>
+              <td class="nowrap">{{ inv.issue_date|datefr }}</td>
+              <td class="nowrap">{{ inv.due_date|datefr }}</td>
+              <td class="num nowrap">{{ inv.total|fcfa }}</td>
+              <td class="num nowrap">
+                {% set reste = inv.total - inv.amount_paid %}
+                {% if inv.status in ('sent', 'partial') and reste > 0 %}{{ reste|fcfa }}{% else %}<span class="muted">—</span>{% endif %}
+              </td>
+              <td>{{ m.status_badge(inv.status) }}</td>
+              <td class="actions-col">
+                <a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">Voir</a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      {{ m.empty_state("Aucune facture", "Ce client n'a pas encore de facture. Créez-en une en un clic.") }}
+      {% endif %}
+    </section>
+
+    {% if not invoices %}
+    <section class="card card-danger-zone">
+      <div>
+        <h3>Supprimer ce client</h3>
+        <p class="muted small">La suppression est définitive et impossible si des factures sont associées.</p>
+      </div>
+      <form method="post" action="{{ url_for('clients.delete', client_id=client.id) }}" data-confirm="Supprimer définitivement le client « {{ client.name }} » ?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-danger-ghost">{{ icon('trash', 16) }} Supprimer le client</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

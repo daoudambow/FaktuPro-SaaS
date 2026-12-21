@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Clients{% endblock %}
+{% block page_title %}Clients{% endblock %}
+{% block page_subtitle %}{{ total }} client{{ 's' if total != 1 }} enregistré{{ 's' if total != 1 }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('clients.create') }}">{{ icon('plus', 17) }} Nouveau client</a>
+{% endblock %}
+
+{% block content %}
+<div class="toolbar">
+  <form class="search-form" method="get" action="{{ url_for('clients.index') }}" role="search">
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, société, e-mail, téléphone, ville, NINEA…" aria-label="Rechercher un client">
+    </span>
+    <button class="btn btn-secondary" type="submit">Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('clients.index') }}">Réinitialiser</a>{% endif %}
+  </form>
+</div>
+
+<section class="card">
+  {% if clients %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Client</th>
+          <th>Contact</th>
+          <th>Ville</th>
+          <th class="num">Factures</th>
+          <th class="num">Reste dû</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for client in clients %}
+        <tr>
+          <td>
+            <div class="cell-entity">
+              <span class="avatar avatar-sm">{{ client.name|initials }}</span>
+              <div>
+                <a class="link strong" href="{{ url_for('clients.detail', client_id=client.id) }}">{{ client.name }}</a>
+                {% if client.company %}<div class="muted small">{{ client.company }}</div>{% endif %}
+              </div>
+            </div>
+          </td>
+          <td>
+            {% if client.email %}<div class="small">{{ client.email }}</div>{% endif %}
+            {% if client.phone %}<div class="muted small">{{ client.phone }}</div>{% endif %}
+            {% if not client.email and not client.phone %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td>{{ client.city or '—' }}</td>
+          <td class="num">{{ client.invoice_count }}</td>
+          <td class="num">
+            {% if client.balance_due %}
+            <span class="badge badge-partial">{{ client.balance_due|fcfa }}</span>
+            {% else %}
+            <span class="muted">0 FCFA</span>
+            {% endif %}
+          </td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('clients.detail', client_id=client.id) }}" title="Voir la fiche">{{ icon('eye', 15) }} Voir</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('clients.edit', client_id=client.id) }}" title="Modifier">{{ icon('edit', 15) }} Modifier</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {% set args = {'q': q} if q else {} %}
+    {{ m.pager(page, pages, url_for('clients.index', page=page - 1, **args), url_for('clients.index', page=page + 1, **args)) }}
+  </div>
+  {% endif %}
+  {% elif q %}
+  {{ m.empty_state("Aucun résultat", "Aucun client ne correspond à votre recherche. Essayez d'autres mots-clés.") }}
+  {% else %}
+  {{ m.empty_state("Aucun client pour le moment", "Ajoutez votre premier client pour commencer à établir des factures.") }}
+  <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('clients.create') }}">{{ icon('plus', 17) }} Ajouter un client</a></div>
+  {% endif %}
+</section>
+{% endblock %}

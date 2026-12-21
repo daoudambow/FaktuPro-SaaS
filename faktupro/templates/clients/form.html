@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Modifier' if client else 'Nouveau' }} client{% endblock %}
+{% block page_title %}{{ 'Modifier le client' if client else 'Nouveau client' }}{% endblock %}
+{% block page_subtitle %}{{ 'Mettez à jour la fiche de ' ~ client.name if client else 'Renseignez les coordonnées de votre nouveau client.' }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('clients.detail', client_id=client.id) if client else url_for('clients.index') }}">{{ icon('arrow-left', 17) }} Retour</a>
+{% endblock %}
+
+{% block content %}
+<form method="post" action="{{ url_for('clients.edit', client_id=client.id) if client else url_for('clients.create') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Identité</h2>
+        <p class="card-sub">Informations principales du client ou de la société.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="name">Nom du client <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('name') }}" type="text" id="name" name="name" value="{{ data.name }}" maxlength="120" placeholder="Ex. Awa Ndiaye" required autofocus>
+        {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="company">Société / entreprise</label>
+        <input class="input" type="text" id="company" name="company" value="{{ data.company }}" maxlength="160" placeholder="Ex. Boulangerie du Plateau">
+      </div>
+      <div class="field">
+        <label for="email">Adresse e-mail</label>
+        <input class="input {{ 'input-error' if errors.get('email') }}" type="email" id="email" name="email" value="{{ data.email }}" maxlength="160" placeholder="contact@exemple.com">
+        {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="phone">Téléphone</label>
+        <input class="input" type="tel" id="phone" name="phone" value="{{ data.phone }}" maxlength="40" placeholder="Ex. +221 77 000 00 00">
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Adresse &amp; informations légales</h2>
+        <p class="card-sub">Ces informations apparaissent sur les factures.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="address">Adresse</label>
+        <input class="input" type="text" id="address" name="address" value="{{ data.address }}" maxlength="240" placeholder="Rue, quartier…">
+      </div>
+      <div class="field">
+        <label for="city">Ville</label>
+        <input class="input" type="text" id="city" name="city" value="{{ data.city }}" maxlength="80" placeholder="Ex. Dakar">
+      </div>
+      <div class="field">
+        <label for="ninea">NINEA</label>
+        <input class="input" type="text" id="ninea" name="ninea" value="{{ data.ninea }}" maxlength="60" placeholder="Numéro d'identification nationale">
+      </div>
+      <div class="field field-full">
+        <label for="notes">Notes internes</label>
+        <textarea class="input textarea" id="notes" name="notes" rows="3" maxlength="1000" placeholder="Conditions de paiement, préférences de facturation…">{{ data.notes }}</textarea>
+      </div>
+    </div>
+  </section>
+
+  <div class="form-actions form-actions-sticky">
+    <a class="btn btn-ghost" href="{{ url_for('clients.detail', client_id=client.id) if client else url_for('clients.index') }}">Annuler</a>
+    <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} {{ 'Enregistrer les modifications' if client else 'Créer le client' }}</button>
+  </div>
+</form>
+{% endblock %}

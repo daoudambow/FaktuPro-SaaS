@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Tableau de bord{% endblock %}
+{% block page_title %}Tableau de bord{% endblock %}
+{% block page_subtitle %}Vue d'ensemble de votre activité — {{ today }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-secondary" href="{{ url_for('reports.index') }}">{{ icon('reports', 17) }} Rapports</a>
+<a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Nouvelle facture</a>
+{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-primary">{{ icon('trending-up', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Chiffre d'affaires facturé</p>
+      <p class="stat-value">{{ stats.ca_invoiced|fcfa }}</p>
+      <p class="stat-sub">Factures envoyées, partielles ou payées</p>
+    </div>
+  </article>
+
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-success">{{ icon('payment', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Encaissé</p>
+      <p class="stat-value">{{ stats.collected|fcfa }}</p>
+      <p class="stat-sub">Taux d'encaissement : <strong>{{ stats.collection_rate }}%</strong></p>
+    </div>
+  </article>
+
+  <article class="stat-card {{ 'stat-card-warn' if stats.overdue_nb }}">
+    <div class="stat-icon stat-icon-warning">{{ icon('clock', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Reste à recouvrer</p>
+      <p class="stat-value">{{ stats.outstanding|fcfa }}</p>
+      <p class="stat-sub">
+        {% if stats.overdue_nb %}
+        <strong>{{ stats.overdue_nb }} facture(s) en retard</strong> — {{ stats.overdue_amount|fcfa }}
+        {% else %}
+        Aucune facture en retard
+        {% endif %}
+      </p>
+    </div>
+  </article>
+
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-muted">{{ icon('invoice', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Brouillons</p>
+      <p class="stat-value">{{ stats.drafts }}</p>
+      <p class="stat-sub">
+        {% if stats.drafts %}<a class="link" href="{{ url_for('invoices.index', status='draft') }}">À finaliser et valider</a>{% else %}Toutes les factures sont émises{% endif %}
+      </p>
+    </div>
+  </article>
+</div>
+
+<div class="quick-stats">
+  <a class="quick-stat" href="{{ url_for('clients.index') }}">
+    <span class="quick-stat-icon">{{ icon('clients', 18) }}</span>
+    <span><strong>{{ stats.clients_count }}</strong> client{{ 's' if stats.clients_count != 1 }}</span>
+  </a>
+  <a class="quick-stat" href="{{ url_for('products.index') }}">
+    <span class="quick-stat-icon">{{ icon('products', 18) }}</span>
+    <span><strong>{{ stats.active_products }}</strong> produit{{ 's' if stats.active_products != 1 }} / service{{ 's' if stats.active_products != 1 }} actif{{ 's' if stats.active_products != 1 }}</span>
+  </a>
+  <a class="quick-stat {{ 'quick-stat-warn' if low_stock }}" href="{{ url_for('products.index', stock='low') }}">
+    <span class="quick-stat-icon">{{ icon('alert-triangle', 18) }}</span>
+    <span><strong>{{ low_stock|length }}</strong> alerte{{ 's' if low_stock|length != 1 }} de stock affichée{{ 's' if low_stock|length != 1 }}</span>
+  </a>
+</div>
+
+<div class="dash-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Évolution du chiffre d'affaires</h2>
+        <p class="card-sub">6 derniers mois — factures envoyées, partielles ou payées</p>
+      </div>
+    </div>
+    <div class="bars">
+      {% for item in monthly %}
+      <div class="bar-row">
+        <span class="bar-label" title="{{ item.key }}">{{ item.label }}</span>
+        <progress class="meter" max="100" value="{{ item.pct }}">{{ item.pct }}%</progress>
+        <span class="bar-value">{{ item.total|fcfa }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="hint">Le montant affiché correspond au total TTC facturé sur chaque mois.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Alertes de stock</h2>
+        <p class="card-sub">Produits actifs au seuil d'alerte ou en rupture</p>
+      </div>
+      <a class="link" href="{{ url_for('products.index', stock='low') }}">Tout voir</a>
+    </div>
+    {% if low_stock %}
+    <ul class="stock-list">
+      {% for p in low_stock %}
+      <li>
+        <div class="stock-info">
+          <a class="stock-name" href="{{ url_for('products.edit', product_id=p.id) }}">{{ p.name }}</a>
+          <span class="muted small">{{ p.sku or 'Sans code' }} · seuil {{ p.stock_alert }} {{ p.unit }}</span>
+        </div>
+        {% if p.stock == 0 %}
+        <span class="badge badge-cancelled">Rupture</span>
+        {% else %}
+        <span class="badge badge-partial">{{ p.stock }} {{ p.unit }}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty-state empty-state-sm">
+      <p class="muted">Aucun produit en alerte de stock. Votre inventaire est à jour.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<div class="dash-grid dash-grid-wide-left">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Dernières factures</h2>
+        <p class="card-sub">Les 6 factures les plus récentes</p>
+      </div>
+      <a class="link" href="{{ url_for('invoices.index') }}">Toutes les factures</a>
+    </div>
+    {% if recent_invoices %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Numéro</th>
+            <th>Client</th>
+            <th>Date</th>
+            <th class="num">Total</th>
+            <th>Statut</th>
+            <th class="actions-col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inv in recent_invoices %}
+          <tr>
+            <td><a class="link strong" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>
+            <td>{{ inv.client_name }}</td>
+            <td class="nowrap">{{ inv.issue_date|datefr }}</td>
+            <td class="num nowrap">{{ inv.total|fcfa }}</td>
+            <td>{{ m.status_badge(inv.status) }}</td>
+            <td class="actions-col"><a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">Voir</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    {{ m.empty_state("Aucune facture", "Créez votre première facture pour suivre votre chiffre d'affaires.") }}
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Activité récente</h2>
+        <p class="card-sub">Dernières actions enregistrées</p>
+      </div>
+      {% if g.user.role == 'admin' %}<a class="link" href="{{ url_for('admin.journal') }}">Journal</a>{% endif %}
+    </div>
+    {% if recent_logs %}
+    <ul class="activity-list">
+      {% for log in recent_logs %}
+      <li>
+        <span class="avatar avatar-sm">{{ log.user_name|initials }}</span>
+        <div class="activity-body">
+          <p>{{ log.details or log.action }}</p>
+          <span class="muted small">{{ log.user_name }} · {{ log.created_at|datetimefr }}</span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty-state empty-state-sm">
+      <p class="muted">Aucune activité récente.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

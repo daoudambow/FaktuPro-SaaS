@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Rapports{% endblock %}
+{% block page_title %}Rapports &amp; statistiques{% endblock %}
+{% block page_subtitle %}Analyse de votre activité — situation au {{ today }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-secondary" href="{{ url_for('reports.export_invoices') }}">{{ icon('download', 17) }} Factures (CSV)</a>
+<a class="btn btn-secondary" href="{{ url_for('reports.export_payments') }}">{{ icon('download', 17) }} Paiements (CSV)</a>
+{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-primary">{{ icon('trending-up', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Chiffre d'affaires facturé</p>
+      <p class="stat-value">{{ totals.invoiced|fcfa }}</p>
+      <p class="stat-sub">{{ totals.invoices_count }} facture{{ 's' if totals.invoices_count != 1 }} au total</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-success">{{ icon('payment', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Encaissé</p>
+      <p class="stat-value">{{ totals.collected|fcfa }}</p>
+      <p class="stat-sub">Paiements reçus sur factures non annulées</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-warning">{{ icon('clock', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Reste à recouvrer</p>
+      <p class="stat-value">{{ totals.outstanding|fcfa }}</p>
+      <p class="stat-sub">Factures envoyées ou partiellement payées</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-muted">{{ icon('reports', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Taux d'encaissement</p>
+      <p class="stat-value">{% if totals.invoiced %}{{ (totals.collected * 100 / totals.invoiced)|round(0)|int }}%{% else %}0%{% endif %}</p>
+      <p class="stat-sub">{{ totals.clients_count }} client{{ 's' if totals.clients_count != 1 }} · {{ totals.products_count }} article{{ 's' if totals.products_count != 1 }} actif{{ 's' if totals.products_count != 1 }}</p>
+    </div>
+  </article>
+</div>
+
+<div class="dash-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Chiffre d'affaires mensuel</h2>
+        <p class="card-sub">6 derniers mois — factures envoyées, partielles ou payées</p>
+      </div>
+    </div>
+    <div class="bars">
+      {% for item in monthly %}
+      <div class="bar-row">
+        <span class="bar-label" title="{{ item.key }}">{{ item.label }}</span>
+        <progress class="meter" max="100" value="{{ item.pct }}">{{ item.pct }}%</progress>
+        <span class="bar-value">{{ item.total|fcfa }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Répartition par statut</h2>
+        <p class="card-sub">Nombre et montant TTC des factures</p>
+      </div>
+    </div>
+    <ul class="status-list">
+      {% for key, label in status_labels.items() %}
+      {% set row = by_status.get(key) %}
+      <li>
+        {{ m.status_badge(key) }}
+        <span class="status-list-value">
+          {% if row %}{{ row.nb }} facture{{ 's' if row.nb != 1 }} · <strong>{{ row.total|fcfa }}</strong>{% else %}<span class="muted">0 facture</span>{% endif %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<div class="dash-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Top clients</h2>
+        <p class="card-sub">Par chiffre d'affaires facturé</p>
+      </div>
+      <a class="link" href="{{ url_for('clients.index') }}">Tous les clients</a>
+    </div>
+    {% if top_clients %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Client</th><th class="num">Factures</th><th class="num">Total</th></tr>
+        </thead>
+        <tbody>
+          {% for c in top_clients %}
+          <tr>
+            <td>
+              <a class="link strong" href="{{ url_for('clients.detail', client_id=c.id) }}">{{ c.name }}</a>
+              {% if c.company %}<div class="muted small">{{ c.company }}</div>{% endif %}
+            </td>
+            <td class="num">{{ c.nb }}</td>
+            <td class="num nowrap strong">{{ c.total|fcfa }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state empty-state-sm"><p class="muted">Aucune facture émise pour le moment.</p></div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Top produits &amp; services</h2>
+        <p class="card-sub">Par montant vendu (factures émises)</p>
+      </div>
+      <a class="link" href="{{ url_for('products.index') }}">Catalogue</a>
+    </div>
+    {% if top_products %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Article</th><th class="num">Quantité</th><th class="num">Total</th></tr>
+        </thead>
+        <tbody>
+          {% for p in top_products %}
+          <tr>
+            <td>{{ p.label }}</td>
+            <td class="num">{{ p.qty }}</td>
+            <td class="num nowrap strong">{{ p.total|fcfa }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state empty-state-sm"><p class="muted">Aucune ligne facturée pour le moment.</p></div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Encaissements par moyen de paiement</h2>
+      <p class="card-sub">Sur les factures non annulées</p>
+    </div>
+    <a class="link" href="{{ url_for('payments.payments_index') }}">Voir les paiements</a>
+  </div>
+  {% if payments_by_method %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Mode de paiement</th><th class="num">Nombre</th><th class="num">Total encaissé</th></tr>
+      </thead>
+      <tbody>
+        {% for row in payments_by_method %}
+        <tr>
+          <td><strong>{{ row.method }}</strong></td>
+          <td class="num">{{ row.nb }}</td>
+          <td class="num nowrap strong">{{ row.total|fcfa }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state empty-state-sm"><p class="muted">Aucun paiement enregistré pour le moment.</p></div>
+  {% endif %}
+  <p class="hint card-hint">Les exports CSV sont encodés en UTF-8 (avec BOM) et utilisent le point-virgule comme séparateur, prêts à être ouverts dans Excel ou LibreOffice.</p>
+</section>
+{% endblock %}

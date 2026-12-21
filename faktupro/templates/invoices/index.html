@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Factures{% endblock %}
+{% block page_title %}Factures{% endblock %}
+{% block page_subtitle %}{{ total }} facture{{ 's' if total != 1 }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Nouvelle facture</a>
+{% endblock %}
+
+{% block content %}
+<div class="toolbar toolbar-wrap">
+  <div class="tabs" role="tablist" aria-label="Filtrer par statut">
+    {% set tabs = [('', 'Toutes'), ('draft', 'Brouillons'), ('sent', 'Envoyées'), ('partial', 'Partiellement payées'), ('paid', 'Payées'), ('cancelled', 'Annulées')] %}
+    {% for key, label in tabs %}
+    <a class="tab {{ 'active' if status == key }}" href="{{ url_for('invoices.index', status=key or None, q=q or None) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form class="search-form" method="get" action="{{ url_for('invoices.index') }}" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Numéro, client, société…" aria-label="Rechercher une facture">
+    </span>
+    <button class="btn btn-secondary" type="submit">Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('invoices.index', status=status or None) }}">Réinitialiser</a>{% endif %}
+  </form>
+</div>
+
+<section class="card">
+  {% if invoices %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Numéro</th>
+          <th>Client</th>
+          <th>Date</th>
+          <th>Échéance</th>
+          <th class="num">Total TTC</th>
+          <th class="num">Payé</th>
+          <th class="num">Reste</th>
+          <th>Statut</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inv in invoices %}
+        {% set reste = inv.total - inv.amount_paid %}
+        {% set overdue = inv.status in ('sent', 'partial') and inv.due_date < today_iso and reste > 0 %}
+        <tr class="{{ 'row-overdue' if overdue }}">
+          <td><a class="link strong nowrap" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>
+          <td>
+            {{ inv.client_name }}
+            {% if inv.client_company %}<div class="muted small">{{ inv.client_company }}</div>{% endif %}
+          </td>
+          <td class="nowrap">{{ inv.issue_date|datefr }}</td>
+          <td class="nowrap">
+            {{ inv.due_date|datefr }}
+            {% if overdue %}<div class="text-danger small strong">En retard</div>{% endif %}
+          </td>
+          <td class="num nowrap"><strong>{{ inv.total|fcfa }}</strong></td>
+          <td class="num nowrap">{{ inv.amount_paid|fcfa }}</td>
+          <td class="num nowrap">
+            {% if inv.status in ('sent', 'partial') and reste > 0 %}
+            <span class="strong">{{ reste|fcfa }}</span>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td>{{ m.status_badge(inv.status) }}</td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ icon('eye', 15) }} Voir</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.print_view', invoice_id=inv.id) }}" target="_blank" rel="noopener" title="Imprimer la facture">{{ icon('print', 15) }}</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {{ m.pager(page, pages, url_for('invoices.index', page=page - 1, q=q or None, status=status or None), url_for('invoices.index', page=page + 1, q=q or None, status=status or None)) }}
+  </div>
+  {% endif %}
+  {% elif q or status %}
+  {{ m.empty_state("Aucune facture trouvée", "Aucune facture ne correspond à ces critères. Essayez un autre statut ou une autre recherche.") }}
+  {% else %}
+  {{ m.empty_state("Aucune facture pour le moment", "Créez votre première facture : ajoutez des lignes, enregistrez le brouillon, puis validez-la.") }}
+  <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Créer une facture</a></div>
+  {% endif %}
+</section>
+{% endblock %}

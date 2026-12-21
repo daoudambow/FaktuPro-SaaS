@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Première installation{% endblock %}
+{% block body_class %}auth-body{% endblock %}
+
+{% block public_content %}
+<div class="auth-layout">
+  <section class="auth-hero">
+    <div class="auth-hero-inner">
+      <a href="{{ url_for('main.index') }}" class="brand brand-light">
+        <span class="brand-mark">{{ icon('wallet', 22) }}</span>
+        <span class="brand-text">Faktu<span>Pro</span></span>
+      </a>
+      <div class="auth-hero-copy">
+        <span class="eyebrow eyebrow-light">Première installation</span>
+        <h2>Votre espace FaktuPro est prêt à être configuré.</h2>
+        <p>Créez votre compte administrateur. Vous pourrez ensuite renseigner les informations de votre entreprise, ajouter vos clients et commencer à facturer.</p>
+      </div>
+      <ol class="auth-steps">
+        <li><span>1</span><div><strong>Compte administrateur</strong><small>Accès complet à l'application</small></div></li>
+        <li><span>2</span><div><strong>Informations entreprise</strong><small>Coordonnées, NINEA, RCCM, banque…</small></div></li>
+        <li><span>3</span><div><strong>Première facture</strong><small>Clients, catalogue et facturation</small></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card auth-card-wide">
+      <span class="eyebrow">Configuration initiale</span>
+      <h1>Créer le compte administrateur</h1>
+      <p class="muted">Ce compte disposera de tous les droits. Vous pourrez créer d'autres utilisateurs ensuite.</p>
+
+      <form method="post" action="{{ url_for('auth.setup') }}" class="form-stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <div class="field">
+          <label for="name">Nom complet</label>
+          <input class="input {{ 'input-error' if errors.get('name') }}" type="text" id="name" name="name" value="{{ data.name }}" autocomplete="name" placeholder="Ex. Awa Ndiaye" required autofocus>
+          {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+        </div>
+
+        <div class="field">
+          <label for="email">Adresse e-mail</label>
+          <input class="input {{ 'input-error' if errors.get('email') }}" type="email" id="email" name="email" value="{{ data.email }}" autocomplete="email" placeholder="vous@entreprise.com" required>
+          {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="password">Mot de passe</label>
+            <div class="input-with-btn">
+              <input class="input {{ 'input-error' if errors.get('password') }}" type="password" id="password" name="password" autocomplete="new-password" placeholder="8 caractères minimum" required>
+              <button type="button" class="input-btn" data-toggle-password="#password">Afficher</button>
+            </div>
+            {% if errors.get('password') %}<p class="field-error">{{ errors.get('password') }}</p>{% endif %}
+          </div>
+          <div class="field">
+            <label for="confirm_password">Confirmer le mot de passe</label>
+            <input class="input {{ 'input-error' if errors.get('confirm_password') }}" type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" placeholder="Répétez le mot de passe" required>
+            {% if errors.get('confirm_password') %}<p class="field-error">{{ errors.get('confirm_password') }}</p>{% endif %}
+          </div>
+        </div>
+        <p class="hint">Le mot de passe doit contenir au moins 8 caractères, avec au moins une lettre et un chiffre.</p>
+
+        <button type="submit" class="btn btn-primary btn-lg btn-block">
+          {{ icon('shield', 18) }} Créer mon espace
+        </button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}
