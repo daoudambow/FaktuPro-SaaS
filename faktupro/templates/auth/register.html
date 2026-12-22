@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Créer un compte{% endblock %}
+{% block body_class %}auth-body{% endblock %}
+
+{% block public_content %}
+<div class="auth-layout">
+  <section class="auth-hero">
+    <div class="auth-hero-inner">
+      <a href="{{ url_for('main.index') }}" class="brand brand-light">
+        <span class="brand-mark">{{ icon('wallet', 22) }}</span>
+        <span class="brand-text">Faktu<span>Pro</span></span>
+      </a>
+      <div class="auth-hero-copy">
+        <span class="eyebrow eyebrow-light">Essai gratuit 14 jours</span>
+        <h2>Lancez votre espace FaktuPro en quelques minutes.</h2>
+        <p>Créez votre entreprise, choisissez votre devise de base et commencez à facturer. Votre essai Professional donne accès à toutes les fonctionnalités.</p>
+      </div>
+      <ul class="auth-features">
+        <li>{{ icon('building', 18) }}<span>Une entreprise par défaut, d'autres espaces à volonté</span></li>
+        <li>{{ icon('invoice', 18) }}<span>Factures multidevises et paiements suivis</span></li>
+        <li>{{ icon('users', 18) }}<span>Invitez votre équipe avec des rôles dédiés</span></li>
+        <li>{{ icon('reports', 18) }}<span>Rapports consolidés dans votre devise de base</span></li>
+      </ul>
+      <p class="auth-hero-foot">Déjà inscrit ? <a class="link-light" href="{{ url_for('auth.login') }}">Connectez-vous</a></p>
+    </div>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card auth-card-wide">
+      <span class="eyebrow">Nouveau compte</span>
+      <h1>Créer mon espace</h1>
+      <p class="muted">Renseignez votre compte et votre entreprise. Un e-mail de vérification vous sera envoyé.</p>
+
+      <form method="post" action="{{ url_for('auth.register') }}" class="form-stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <div class="form-row">
+          <div class="field">
+            <label for="name">Nom complet <span class="req">*</span></label>
+            <input class="input {{ 'input-error' if errors.get('name') }}" type="text" id="name" name="name" value="{{ data.name }}" autocomplete="name" placeholder="Ex. Awa Ndiaye" required autofocus>
+            {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+          </div>
+          <div class="field">
+            <label for="email">Adresse e-mail <span class="req">*</span></label>
+            <input class="input {{ 'input-error' if errors.get('email') }}" type="email" id="email" name="email" value="{{ data.email }}" autocomplete="email" placeholder="vous@entreprise.com" required>
+            {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="company_name">Nom de l'entreprise <span class="req">*</span></label>
+            <input class="input {{ 'input-error' if errors.get('company_name') }}" type="text" id="company_name" name="company_name" value="{{ data.company_name }}" maxlength="120" placeholder="Ex. Sahel Conseil SARL" required>
+            {% if errors.get('company_name') %}<p class="field-error">{{ errors.get('company_name') }}</p>{% endif %}
+          </div>
+          <div class="field">
+            <label for="legal_form">Forme juridique</label>
+            <input class="input" type="text" id="legal_form" name="legal_form" value="{{ data.legal_form }}" maxlength="60" placeholder="SARL, SA, EI, GIE…">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="country">Pays</label>
+            <input class="input" type="text" id="country" name="country" value="{{ data.country }}" maxlength="80" placeholder="Sénégal, Nigeria, Maroc…">
+          </div>
+          <div class="field">
+            <label for="base_currency">Devise de base <span class="req">*</span></label>
+            <select class="input select {{ 'input-error' if errors.get('base_currency') }}" id="base_currency" name="base_currency">
+              {% for code, info in currencies.items() %}
+              <option value="{{ code }}" {{ 'selected' if data.base_currency == code }}>{{ code }} — {{ info.name }} ({{ info.symbol }})</option>
+              {% endfor %}
+            </select>
+            {% if errors.get('base_currency') %}<p class="field-error">{{ errors.get('base_currency') }}</p>{% endif %}
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="password">Mot de passe <span class="req">*</span></label>
+            <div class="input-with-btn">
+              <input class="input {{ 'input-error' if errors.get('password') }}" type="password" id="password" name="password" autocomplete="new-password" placeholder="8 caractères minimum" required>
+              <button type="button" class="input-btn" data-toggle-password="#password">Afficher</button>
+            </div>
+            {% if errors.get('password') %}<p class="field-error">{{ errors.get('password') }}</p>{% endif %}
+          </div>
+          <div class="field">
+            <label for="confirm_password">Confirmer le mot de passe <span class="req">*</span></label>
+            <input class="input {{ 'input-error' if errors.get('confirm_password') }}" type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" placeholder="Répétez le mot de passe" required>
+            {% if errors.get('confirm_password') %}<p class="field-error">{{ errors.get('confirm_password') }}</p>{% endif %}
+          </div>
+        </div>
+        <p class="hint">Le mot de passe doit contenir au moins 8 caractères, avec au moins une lettre et un chiffre.</p>
+
+        <button type="submit" class="btn btn-primary btn-lg btn-block">
+          {{ icon('shield', 18) }} Créer mon compte et démarrer l'essai
+        </button>
+      </form>
+
+      <p class="auth-switch">Vous avez déjà un compte ? <a class="link" href="{{ url_for('auth.login') }}">Se connecter</a></p>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -1,13 +1,15 @@
-"""Tableau de bord et page d'accueil."""
+"""Tableau de bord, page d'accueil publique et logo d'entreprise."""
 from __future__ import annotations
 
 from datetime import date
 
 from flask import Blueprint, abort, g, redirect, render_template, send_from_directory, url_for
 
+from .billing import list_plans
+from .currency import base_amount_sql
 from .db import get_db
 from .decorators import login_required
-from .utils import branding_dir, get_settings, today_iso
+from .utils import active_currency_code, branding_dir, get_settings, today_iso
 
 bp = Blueprint("main", __name__)
 
@@ -32,7 +34,12 @@ def _last_six_months() -> list[tuple[int, int]]:
 def index():
     if g.get("user"):
         return redirect(url_for("main.dashboard"))
-    return redirect(url_for("auth.login"))
+    db = get_db()
+    try:
+        plans = list_plans(db)
+    except Exception:
+        plans = []
+    return render_template("public/landing.html", plans=plans)
 
 
 @bp.get("/branding/logo")
@@ -49,52 +56,72 @@ def branding_logo():
 @login_required
 def dashboard():
     db = get_db()
+    cid = g.company["id"]
+    base = active_currency_code()
     today = today_iso()
 
-    ca_invoiced = db.execute(
-        "SELECT COALESCE(SUM(total), 0) FROM invoices WHERE status IN ('sent', 'partial', 'paid')"
-    ).fetchone()[0]
-    collected = db.execute(
-        "SELECT COALESCE(SUM(p.amount), 0) FROM payments p "
-        "JOIN invoices i ON i.id = p.invoice_id WHERE i.status != 'cancelled'"
-    ).fetchone()[0]
-    outstanding = db.execute(
-        "SELECT COALESCE(SUM(total - amount_paid), 0) FROM invoices WHERE status IN ('sent', 'partial')"
-    ).fetchone()[0]
+    total_expr = base_amount_sql("i.total", "i.exchange_rate", "i.currency_code", base)
+    paid_expr = base_amount_sql("i.amount_paid", "i.exchange_rate", "i.currency_code", base)
+    pay_expr = base_amount_sql("p.amount", "i.exchange_rate", "i.currency_code", base)
+
+    ca_invoiced = int(db.execute(
+        f"SELECT COALESCE(SUM({total_expr}), 0) FROM invoices i "
+        "WHERE i.company_id = ? AND i.status IN ('sent', 'partial', 'paid')",
+        (cid,),
+    ).fetchone()[0] or 0)
+    collected = int(db.execute(
+        f"SELECT COALESCE(SUM({pay_expr}), 0) FROM payments p "
+        "JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id "
+        "WHERE p.company_id = ? AND i.status != 'cancelled'",
+        (cid,),
+    ).fetchone()[0] or 0)
+    outstanding = int(db.execute(
+        f"SELECT COALESCE(SUM({total_expr} - {paid_expr}), 0) FROM invoices i "
+        "WHERE i.company_id = ? AND i.status IN ('sent', 'partial')",
+        (cid,),
+    ).fetchone()[0] or 0)
     overdue = db.execute(
-        "SELECT COUNT(*) AS nb, COALESCE(SUM(total - amount_paid), 0) AS amount FROM invoices "
-        "WHERE status IN ('sent', 'partial') AND due_date < ? AND total > amount_paid",
-        (today,),
+        f"SELECT COUNT(*) AS nb, COALESCE(SUM({total_expr} - {paid_expr}), 0) AS amount FROM invoices i "
+        "WHERE i.company_id = ? AND i.status IN ('sent', 'partial') AND i.due_date < ? AND i.total > i.amount_paid",
+        (cid, today),
     ).fetchone()
-    drafts = db.execute("SELECT COUNT(*) FROM invoices WHERE status = 'draft'").fetchone()[0]
-    clients_count = db.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
-    active_products = db.execute("SELECT COUNT(*) FROM products WHERE is_active = 1").fetchone()[0]
+    drafts = db.execute("SELECT COUNT(*) FROM invoices WHERE company_id = ? AND status = 'draft'", (cid,)).fetchone()[0]
+    clients_count = db.execute("SELECT COUNT(*) FROM clients WHERE company_id = ?", (cid,)).fetchone()[0]
+    active_products = db.execute(
+        "SELECT COUNT(*) FROM products WHERE company_id = ? AND is_active = 1", (cid,)
+    ).fetchone()[0]
     collection_rate = int(round(collected * 100 / ca_invoiced)) if ca_invoiced else 0
 
     low_stock = db.execute(
         "SELECT id, sku, name, stock, stock_alert, unit FROM products "
-        "WHERE is_service = 0 AND is_active = 1 AND stock <= stock_alert "
-        "ORDER BY stock ASC, name COLLATE NOCASE LIMIT 5"
+        "WHERE company_id = ? AND is_service = 0 AND is_active = 1 AND stock <= stock_alert "
+        "ORDER BY stock ASC, name COLLATE NOCASE LIMIT 5",
+        (cid,),
     ).fetchall()
 
     recent_invoices = db.execute(
-        "SELECT i.id, i.number, i.status, i.issue_date, i.due_date, i.total, i.amount_paid, c.name AS client_name "
-        "FROM invoices i JOIN clients c ON c.id = i.client_id ORDER BY i.id DESC LIMIT 6"
+        "SELECT i.id, i.number, i.status, i.issue_date, i.due_date, i.total, i.amount_paid, "
+        "i.currency_code, i.exchange_rate, c.name AS client_name "
+        "FROM invoices i JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id "
+        "WHERE i.company_id = ? ORDER BY i.id DESC LIMIT 6",
+        (cid,),
     ).fetchall()
 
     recent_logs = db.execute(
-        "SELECT user_name, action, entity, entity_id, details, created_at FROM activity_log ORDER BY id DESC LIMIT 6"
+        "SELECT user_name, action, entity, entity_id, details, created_at FROM activity_log "
+        "WHERE company_id = ? ORDER BY id DESC LIMIT 6",
+        (cid,),
     ).fetchall()
 
     months = _last_six_months()
     first_year, first_month = months[0]
     start_iso = f"{first_year:04d}-{first_month:02d}-01"
     rows = db.execute(
-        "SELECT substr(issue_date, 1, 7) AS ym, COALESCE(SUM(total), 0) AS total FROM invoices "
-        "WHERE status IN ('sent', 'partial', 'paid') AND issue_date >= ? GROUP BY ym",
-        (start_iso,),
+        f"SELECT substr(i.issue_date, 1, 7) AS ym, COALESCE(SUM({total_expr}), 0) AS total FROM invoices i "
+        "WHERE i.company_id = ? AND i.status IN ('sent', 'partial', 'paid') AND i.issue_date >= ? GROUP BY ym",
+        (cid, start_iso),
     ).fetchall()
-    totals_by_month = {row["ym"]: row["total"] for row in rows}
+    totals_by_month = {row["ym"]: int(row["total"] or 0) for row in rows}
     monthly = []
     for year, month in months:
         key = f"{year:04d}-{month:02d}"
@@ -108,7 +135,7 @@ def dashboard():
         "collected": collected,
         "outstanding": outstanding,
         "overdue_nb": overdue["nb"],
-        "overdue_amount": overdue["amount"],
+        "overdue_amount": int(overdue["amount"] or 0),
         "drafts": drafts,
         "clients_count": clients_count,
         "active_products": active_products,

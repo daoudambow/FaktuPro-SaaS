@@ -81,10 +81,10 @@
               <td><a class="link strong" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>
               <td class="nowrap">{{ inv.issue_date|datefr }}</td>
               <td class="nowrap">{{ inv.due_date|datefr }}</td>
-              <td class="num nowrap">{{ inv.total|fcfa }}</td>
+              <td class="num nowrap">{{ inv.total|money(inv.currency_code) }}</td>
               <td class="num nowrap">
                 {% set reste = inv.total - inv.amount_paid %}
-                {% if inv.status in ('sent', 'partial') and reste > 0 %}{{ reste|fcfa }}{% else %}<span class="muted">—</span>{% endif %}
+                {% if inv.status in ('sent', 'partial') and reste > 0 %}{{ reste|money(inv.currency_code) }}{% else %}<span class="muted">—</span>{% endif %}
               </td>
               <td>{{ m.status_badge(inv.status) }}</td>
               <td class="actions-col">

@@ -58,7 +58,7 @@
             {% if client.balance_due %}
             <span class="badge badge-partial">{{ client.balance_due|fcfa }}</span>
             {% else %}
-            <span class="muted">0 FCFA</span>
+            <span class="muted">{{ 0|money }}</span>
             {% endif %}
           </td>
           <td class="actions-col">

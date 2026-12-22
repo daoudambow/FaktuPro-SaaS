@@ -60,11 +60,11 @@
             {{ inv.due_date|datefr }}
             {% if overdue %}<div class="text-danger small strong">En retard</div>{% endif %}
           </td>
-          <td class="num nowrap"><strong>{{ inv.total|fcfa }}</strong></td>
-          <td class="num nowrap">{{ inv.amount_paid|fcfa }}</td>
+          <td class="num nowrap"><strong>{{ inv.total|money(inv.currency_code) }}</strong></td>
+          <td class="num nowrap">{{ inv.amount_paid|money(inv.currency_code) }}</td>
           <td class="num nowrap">
             {% if inv.status in ('sent', 'partial') and reste > 0 %}
-            <span class="strong">{{ reste|fcfa }}</span>
+            <span class="strong">{{ reste|money(inv.currency_code) }}</span>
             {% else %}
             <span class="muted">—</span>
             {% endif %}

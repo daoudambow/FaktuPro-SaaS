@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Console plateforme{% endblock %}
+{% block page_title %}Console superadmin{% endblock %}
+{% block page_subtitle %}Vue globale des entreprises, abonnements et encaissements de la plateforme.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-secondary" href="{{ url_for('platform.plans') }}">{{ icon('settings', 17) }} Formules</a>
+{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-primary">{{ icon('building', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Entreprises</p>
+      <p class="stat-value">{{ stats.companies }}</p>
+      <p class="stat-sub">{{ stats.trialing }} en essai · {{ stats.active }} actives</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-success">{{ icon('trending-up', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Revenu mensuel récurrent</p>
+      <p class="stat-value">{{ stats.mrr|money('XOF') }}</p>
+      <p class="stat-sub">Abonnements actifs (annuel ramené au mois)</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-muted">{{ icon('users', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Utilisateurs actifs</p>
+      <p class="stat-value">{{ stats.users }}</p>
+      <p class="stat-sub">Comptes actifs sur la plateforme</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-warning">{{ icon('invoice', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Factures émises</p>
+      <p class="stat-value">{{ stats.invoices }}</p>
+      <p class="stat-sub">Toutes entreprises confondues</p>
+    </div>
+  </article>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Entreprises</h2>
+      <p class="card-sub">{{ companies|length }} espace{{ 's' if companies|length != 1 }} de travail sur la plateforme.</p>
+    </div>
+  </div>
+  {% if companies %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Entreprise</th>
+          <th>Propriétaire</th>
+          <th>Formule</th>
+          <th>Abonnement</th>
+          <th class="num">Utilisateurs</th>
+          <th class="num">Clients</th>
+          <th class="num">Factures</th>
+          <th>Échéance</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for co in companies %}
+        <tr>
+          <td>
+            <a class="link strong" href="{{ url_for('platform.company_detail', company_id=co.id) }}">{{ co.name }}</a>
+            <div class="muted small">{{ co.base_currency }}{% if not co.is_active %} · <span class="text-danger">désactivée</span>{% endif %}</div>
+          </td>
+          <td>
+            <div>{{ co.owner_name or '—' }}</div>
+            {% if co.owner_email %}<div class="muted small">{{ co.owner_email }}</div>{% endif %}
+          </td>
+          <td>{{ co.plan_name or '—' }}</td>
+          <td>
+            {% if co.subscription_status == 'trialing' %}<span class="badge badge-partial">Essai</span>
+            {% elif co.subscription_status == 'active' %}<span class="badge badge-paid">Active</span>
+            {% elif co.subscription_status == 'suspended' %}<span class="badge badge-cancelled">Suspendue</span>
+            {% elif co.subscription_status == 'past_due' %}<span class="badge badge-cancelled">Retard</span>
+            {% elif co.subscription_status == 'cancelled' %}<span class="badge badge-draft">Annulée</span>
+            {% else %}<span class="badge badge-draft">Aucune</span>{% endif %}
+            {% if co.expired %}<div class="text-danger small">Expirée</div>{% elif co.days_left is not none and co.days_left >= 0 %}<div class="muted small">J-{{ co.days_left }}</div>{% endif %}
+          </td>
+          <td class="num">{{ co.users_count }}</td>
+          <td class="num">{{ co.clients_count }}</td>
+          <td class="num">{{ co.invoices_count }}</td>
+          <td class="nowrap">
+            {% if co.subscription_status == 'trialing' and co.trial_ends_at %}{{ co.trial_ends_at|datefr }}
+            {% elif co.current_period_end %}{{ co.current_period_end|datefr }}
+            {% else %}—{% endif %}
+          </td>
+          <td class="actions-col">
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('platform.company_detail', company_id=co.id) }}">{{ icon('eye', 15) }} Gérer</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucune entreprise", "Les entreprises créées apparaîtront ici.") }}
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Dernières transactions</h2>
+      <p class="card-sub">Demandes d'abonnement et paiements récents.</p>
+    </div>
+  </div>
+  {% if transactions %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Référence</th>
+          <th>Entreprise</th>
+          <th>Formule</th>
+          <th>Cycle</th>
+          <th class="num">Montant</th>
+          <th>Statut</th>
+          <th>Créée le</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for tx in transactions %}
+        <tr>
+          <td class="nowrap strong">{{ tx.reference }}</td>
+          <td><a class="link" href="{{ url_for('platform.company_detail', company_id=tx.company_id) }}">{{ tx.company_name }}</a></td>
+          <td>{{ tx.plan_name or tx.plan_code }}</td>
+          <td>{{ cycle_labels.get(tx.billing_cycle, tx.billing_cycle) }}</td>
+          <td class="num nowrap">{{ tx.amount|money(tx.currency_code or 'XOF') }}</td>
+          <td>
+            {% if tx.status == 'paid' %}<span class="badge badge-paid">Payée</span>
+            {% elif tx.status == 'pending' %}<span class="badge badge-partial">En attente</span>
+            {% elif tx.status == 'failed' %}<span class="badge badge-cancelled">Échouée</span>
+            {% else %}<span class="badge badge-draft">{{ tx.status }}</span>{% endif %}
+          </td>
+          <td class="nowrap">{{ tx.created_at|datetimefr }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state empty-state-sm"><p class="muted">Aucune transaction enregistrée.</p></div>
+  {% endif %}
+</section>
+{% endblock %}

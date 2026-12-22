@@ -77,7 +77,7 @@
     <div class="print-facts">
       <p><span>Date de facture</span><strong>{{ invoice.issue_date|datefr }}</strong></p>
       <p><span>Date d'échéance</span><strong>{{ invoice.due_date|datefr }}</strong></p>
-      <p><span>Règlement</span><strong>{% if remaining <= 0 and invoice.status == 'paid' %}Soldée{% elif invoice.status == 'cancelled' %}Annulée{% else %}{{ remaining|fcfa }}{% endif %}</strong></p>
+      <p><span>Règlement</span><strong>{% if remaining <= 0 and invoice.status == 'paid' %}Soldée{% elif invoice.status == 'cancelled' %}Annulée{% else %}{{ remaining|money(invoice.currency_code) }}{% endif %}</strong></p>
     </div>
   </section>
 
@@ -97,8 +97,8 @@
         <td class="col-index">{{ loop.index }}</td>
         <td><strong>{{ item.description }}</strong></td>
         <td class="right">{{ item.quantity }}</td>
-        <td class="right">{{ item.unit_price|fcfa }}</td>
-        <td class="right">{{ item.line_total|fcfa }}</td>
+        <td class="right">{{ item.unit_price|money(invoice.currency_code) }}</td>
+        <td class="right">{{ item.line_total|money(invoice.currency_code) }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -107,14 +107,14 @@
   <section class="print-bottom">
     <div class="print-words">
       <p class="print-label">Montant en lettres</p>
-      <p class="print-words-value">Arrêtée la présente facture à la somme de <strong>{{ amount_words }} francs CFA</strong>.</p>
+      <p class="print-words-value">Arrêtée la présente facture à la somme de <strong>{{ amount_words }}</strong>.</p>
 
       {% if payments %}
       <div class="print-payments">
         <p class="print-label">Paiements reçus</p>
         <ul>
           {% for p in payments %}
-          <li>{{ p.paid_at|datefr }} — {{ p.amount|fcfa }} ({{ p.method }}){% if p.reference %} · réf. {{ p.reference }}{% endif %}</li>
+          <li>{{ p.paid_at|datefr }} — {{ p.amount|money(invoice.currency_code) }} ({{ p.method }}){% if p.reference %} · réf. {{ p.reference }}{% endif %}</li>
           {% endfor %}
         </ul>
       </div>
@@ -129,13 +129,13 @@
     </div>
 
     <table class="print-totals">
-      <tr><td>Sous-total</td><td>{{ invoice.subtotal|fcfa }}</td></tr>
-      {% if invoice.discount %}<tr><td>Remise</td><td>- {{ invoice.discount|fcfa }}</td></tr>{% endif %}
-      <tr><td>TVA ({{ invoice.tax_rate }} %)</td><td>{{ invoice.tax_amount|fcfa }}</td></tr>
-      <tr class="grand"><td>Total TTC</td><td>{{ invoice.total|fcfa }}</td></tr>
+      <tr><td>Sous-total</td><td>{{ invoice.subtotal|money(invoice.currency_code) }}</td></tr>
+      {% if invoice.discount %}<tr><td>Remise</td><td>- {{ invoice.discount|money(invoice.currency_code) }}</td></tr>{% endif %}
+      <tr><td>TVA ({{ invoice.tax_rate }} %)</td><td>{{ invoice.tax_amount|money(invoice.currency_code) }}</td></tr>
+      <tr class="grand"><td>Total TTC</td><td>{{ invoice.total|money(invoice.currency_code) }}</td></tr>
       {% if invoice.amount_paid %}
-      <tr><td>Déjà payé</td><td>- {{ invoice.amount_paid|fcfa }}</td></tr>
-      <tr class="grand due"><td>Reste à payer</td><td>{{ remaining|fcfa }}</td></tr>
+      <tr><td>Déjà payé</td><td>- {{ invoice.amount_paid|money(invoice.currency_code) }}</td></tr>
+      <tr class="grand due"><td>Reste à payer</td><td>{{ remaining|money(invoice.currency_code) }}</td></tr>
       {% endif %}
     </table>
   </section>

@@ -9,6 +9,13 @@
 {% endblock %}
 
 {% block content %}
+{% if errors.get('quota') %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">{{ errors.get('quota') }}</p>
+</div>
+{% endif %}
+
 {% if user and user.id == g.user.id %}
 <div class="alert alert-info" role="status">
   <span class="alert-icon">{{ icon('info', 18) }}</span>

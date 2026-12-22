@@ -1,4 +1,4 @@
-"""Administration : utilisateurs, journal d'activité et paramètres."""
+"""Administration : utilisateurs, journal d'activité, paramètres et devises."""
 from __future__ import annotations
 
 import math
@@ -9,8 +9,11 @@ from pathlib import Path
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import generate_password_hash
 
+from .billing import quota_problem
+from .currency import CURRENCIES, parse_exchange_rate
 from .db import get_db
 from .decorators import admin_required
+from .tenancy import company_users
 from .utils import (
     PAYMENT_METHODS,
     ROLE_LABELS,
@@ -61,14 +64,25 @@ def _delete_logo(filename: str) -> None:
         pass
 
 
+def _company_currencies(db, cid: int, base_code: str) -> list[dict]:
+    rows = db.execute(
+        """
+        SELECT cc.currency_code AS code, cc.rate_to_base, cu.name, cu.symbol, cu.decimals
+        FROM company_currencies cc
+        JOIN currencies cu ON cu.code = cc.currency_code
+        WHERE cc.company_id = ?
+        ORDER BY (cc.currency_code = ?) DESC, cu.name COLLATE NOCASE
+        """,
+        (cid, base_code),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 @bp.get("/utilisateurs")
 @admin_required
 def users():
     db = get_db()
-    rows = db.execute(
-        "SELECT id, name, email, role, is_active, created_at, last_login FROM users "
-        "ORDER BY (role = 'admin') DESC, name COLLATE NOCASE"
-    ).fetchall()
+    rows = company_users(db, g.company["id"])
     return render_template("admin/users.html", users=rows, roles=ROLE_LABELS)
 
 
@@ -99,16 +113,27 @@ def user_create():
             errors["confirm_password"] = "Les deux mots de passe ne correspondent pas."
 
         db = get_db()
+        cid = g.company["id"]
         if "email" not in errors:
             dup = db.execute("SELECT id FROM users WHERE LOWER(email) = ?", (data["email"],)).fetchone()
             if dup:
                 errors["email"] = "Cette adresse e-mail est déjà utilisée."
         if not errors:
+            quota = quota_problem(db, cid, "users", 1)
+            if quota:
+                errors["quota"] = quota
+        if not errors:
             cur = db.execute(
-                "INSERT INTO users (name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?)",
-                (data["name"], data["email"], generate_password_hash(password), data["role"], data["is_active"]),
+                "INSERT INTO users (name, email, password_hash, role, is_active, email_verified_at, last_company_id) "
+                "VALUES (?, ?, ?, ?, ?, datetime('now'), ?)",
+                (data["name"], data["email"], generate_password_hash(password), data["role"], data["is_active"], cid),
             )
-            log_activity(db, "creation", "utilisateur", cur.lastrowid, f"{data['name']} ({data['role']})")
+            user_id = cur.lastrowid
+            db.execute(
+                "INSERT INTO memberships (company_id, user_id, role, is_active) VALUES (?, ?, ?, ?)",
+                (cid, user_id, data["role"], data["is_active"]),
+            )
+            log_activity(db, "creation", "utilisateur", user_id, f"{data['name']} ({data['role']})")
             db.commit()
             flash(f"Utilisateur « {data['name']} » créé.", "success")
             return redirect(url_for("admin.users"))
@@ -119,8 +144,16 @@ def user_create():
 @admin_required
 def user_edit(user_id: int):
     db = get_db()
+    cid = g.company["id"]
     user = db.execute(
-        "SELECT id, name, email, role, is_active, session_epoch FROM users WHERE id = ?", (user_id,)
+        """
+        SELECT u.id, u.name, u.email, u.session_epoch, u.is_active AS user_active,
+               m.role AS role, m.is_active AS is_active
+        FROM users u
+        JOIN memberships m ON m.user_id = u.id AND m.company_id = ?
+        WHERE u.id = ?
+        """,
+        (cid, user_id),
     ).fetchone()
     if not user:
         abort(404)
@@ -163,7 +196,8 @@ def user_edit(user_id: int):
         will_be_active_admin = data["role"] == "admin" and data["is_active"] == 1
         if was_active_admin and not will_be_active_admin:
             other_admins = db.execute(
-                "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?", (user_id,)
+                "SELECT COUNT(*) FROM memberships WHERE company_id = ? AND role = 'admin' AND is_active = 1 AND user_id != ?",
+                (cid, user_id),
             ).fetchone()[0]
             if other_admins == 0:
                 errors["role"] = "Impossible : il doit rester au moins un administrateur actif."
@@ -198,6 +232,10 @@ def user_edit(user_id: int):
                     sql = "UPDATE users SET name = ?, email = ?, role = ?, is_active = ? WHERE id = ?"
             params.append(user_id)
             db.execute(sql, params)
+            db.execute(
+                "UPDATE memberships SET role = ?, is_active = ? WHERE company_id = ? AND user_id = ?",
+                (data["role"], data["is_active"], cid, user_id),
+            )
             if is_self and new_password:
                 session["session_epoch"] = epoch
             log_activity(
@@ -216,14 +254,15 @@ def user_edit(user_id: int):
 @admin_required
 def journal():
     db = get_db()
+    cid = g.company["id"]
     per_page = 30
     page = parse_int(request.args.get("page"), 1, 100000) or 1
-    total = db.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0]
+    total = db.execute("SELECT COUNT(*) FROM activity_log WHERE company_id = ?", (cid,)).fetchone()[0]
     pages = max(1, math.ceil(total / per_page))
     page = min(page, pages)
     rows = db.execute(
-        "SELECT * FROM activity_log ORDER BY id DESC LIMIT ? OFFSET ?",
-        (per_page, (page - 1) * per_page),
+        "SELECT * FROM activity_log WHERE company_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+        (cid, per_page, (page - 1) * per_page),
     ).fetchall()
     return render_template("admin/journal.html", logs=rows, page=page, pages=pages, total=total)
 
@@ -232,9 +271,13 @@ def journal():
 @admin_required
 def settings():
     db = get_db()
+    cid = g.company["id"]
     current = get_settings(db)
     data = dict(current)
     errors: dict = {}
+    company_row = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
+    base_currency = (company_row["base_currency"] if company_row else "XOF") or "XOF"
+
     if request.method == "POST":
         data = {
             "company_name": clean_line(request.form.get("company_name"), 120),
@@ -261,8 +304,12 @@ def settings():
             "invoice_footer": clean_text(request.form.get("invoice_footer"), 400),
             "default_stock_alert": clean_line(request.form.get("default_stock_alert"), 10),
         }
+        if "base_currency" in request.form:
+            base_currency = (request.form.get("base_currency") or "").strip().upper()
         if not data["company_name"]:
             errors["company_name"] = "Le nom de l'entreprise est obligatoire."
+        if base_currency not in CURRENCIES:
+            errors["base_currency"] = "Devise de base invalide."
         if data["company_email"] and not is_valid_email(data["company_email"]):
             errors["company_email"] = "Adresse e-mail invalide."
         website = data["company_website"]
@@ -332,6 +379,28 @@ def settings():
                 if old_logo and old_logo != new_logo:
                     _delete_logo(old_logo)
                 save_settings(db, {field: data.get(field, "") for field in SETTING_FIELDS})
+                old_base = (company_row["base_currency"] if company_row else "XOF") or "XOF"
+                db.execute(
+                    "UPDATE companies SET name = ?, legal_form = ?, country = ?, base_currency = ?, "
+                    "updated_at = datetime('now') WHERE id = ?",
+                    (
+                        data["company_name"], data["company_legal_form"], data["company_country"],
+                        base_currency, cid,
+                    ),
+                )
+                if base_currency != old_base:
+                    db.execute("DELETE FROM company_currencies WHERE company_id = ?", (cid,))
+                db.execute(
+                    "INSERT INTO company_currencies (company_id, currency_code, rate_to_base) VALUES (?, ?, 1) "
+                    "ON CONFLICT(company_id, currency_code) DO UPDATE SET rate_to_base = 1, updated_at = datetime('now') "
+                    "WHERE company_currencies.currency_code = excluded.currency_code AND company_currencies.rate_to_base != 1",
+                    (cid, base_currency),
+                )
+                # S'assure que la devise de base a bien un taux de 1.
+                db.execute(
+                    "UPDATE company_currencies SET rate_to_base = 1 WHERE company_id = ? AND currency_code = ?",
+                    (cid, base_currency),
+                )
                 log_activity(db, "modification", "parametres", None, "Paramètres de l'entreprise mis à jour")
                 db.commit()
                 flash("Paramètres enregistrés.", "success")
@@ -340,4 +409,59 @@ def settings():
                 db.rollback()
                 errors["company_logo"] = "Impossible d'enregistrer le logo. Vérifiez les droits d'écriture du dossier."
 
-    return render_template("admin/settings.html", data=data, errors=errors, payment_methods=PAYMENT_METHODS)
+    return render_template(
+        "admin/settings.html",
+        data=data,
+        errors=errors,
+        payment_methods=PAYMENT_METHODS,
+        base_currency=base_currency,
+        company_currencies=_company_currencies(db, cid, base_currency),
+        currencies=CURRENCIES,
+    )
+
+
+@bp.post("/devises")
+@admin_required
+def currency_save():
+    db = get_db()
+    cid = g.company["id"]
+    code = (request.form.get("currency_code") or "").strip().upper()
+    rate = parse_exchange_rate(request.form.get("rate_to_base"))
+    if code not in CURRENCIES:
+        flash("Devise invalide.", "error")
+        return redirect(url_for("admin.settings") + "#devises")
+    if code == g.company.get("base_currency"):
+        flash("La devise de base est toujours active avec un taux de 1.", "info")
+        return redirect(url_for("admin.settings") + "#devises")
+    if rate is None:
+        flash("Taux de change invalide (nombre positif, ex. 655.957).", "error")
+        return redirect(url_for("admin.settings") + "#devises")
+    db.execute(
+        """
+        INSERT INTO company_currencies (company_id, currency_code, rate_to_base)
+        VALUES (?, ?, ?)
+        ON CONFLICT(company_id, currency_code) DO UPDATE SET rate_to_base = excluded.rate_to_base,
+            updated_at = datetime('now')
+        """,
+        (cid, code, rate),
+    )
+    log_activity(db, "devise", "entreprise", cid, f"Devise {code} configurée (1 {code} = {rate:g} {g.company.get('base_currency')})")
+    db.commit()
+    flash(f"Devise {code} enregistrée.", "success")
+    return redirect(url_for("admin.settings") + "#devises")
+
+
+@bp.post("/devises/<code>/supprimer")
+@admin_required
+def currency_delete(code: str):
+    db = get_db()
+    cid = g.company["id"]
+    code = (code or "").strip().upper()
+    if code == g.company.get("base_currency"):
+        flash("Impossible de supprimer la devise de base.", "error")
+        return redirect(url_for("admin.settings") + "#devises")
+    db.execute("DELETE FROM company_currencies WHERE company_id = ? AND currency_code = ?", (cid, code))
+    log_activity(db, "devise", "entreprise", cid, f"Devise {code} retirée")
+    db.commit()
+    flash(f"Devise {code} retirée des devises autorisées.", "success")
+    return redirect(url_for("admin.settings") + "#devises")

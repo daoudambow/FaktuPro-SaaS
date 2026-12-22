@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Mes entreprises{% endblock %}
+{% block page_title %}Mes entreprises{% endblock %}
+{% block page_subtitle %}Passez d'un espace de travail à l'autre ou créez une nouvelle entreprise.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('companies.onboarding') }}">{{ icon('plus', 17) }} Nouvelle entreprise</a>
+{% endblock %}
+
+{% block content %}
+<div class="companies-grid">
+  {% for co in companies %}
+  <article class="card company-card {{ 'company-card-active' if g.company and g.company.id == co.id }}">
+    <div class="company-card-head">
+      <span class="avatar">{{ co.name|initials }}</span>
+      <div class="company-card-title">
+        <h2>{{ co.name }}</h2>
+        <p class="muted small">{{ co.legal_form or 'Entreprise' }}{% if co.country %} · {{ co.country }}{% endif %}</p>
+      </div>
+      {% if g.company and g.company.id == co.id %}
+      <span class="badge badge-paid">Active</span>
+      {% endif %}
+    </div>
+
+    <dl class="meta-grid company-card-meta">
+      <div><dt>Devise de base</dt><dd>{{ co.base_currency }}</dd></div>
+      <div><dt>Formule</dt><dd>{{ co.plan_name or 'Sans abonnement' }}</dd></div>
+      <div><dt>Mon rôle</dt><dd>{{ 'Administrateur' if co.membership_role == 'admin' else 'Agent' }}</dd></div>
+      <div>
+        <dt>Abonnement</dt>
+        <dd>
+          {% if co.subscription_status == 'trialing' %}
+          <span class="badge badge-partial">Essai{% if co.trial_ends_at %} jusqu'au {{ co.trial_ends_at|datefr }}{% endif %}</span>
+          {% elif co.subscription_status == 'active' %}
+          <span class="badge badge-paid">Actif{% if co.current_period_end %} jusqu'au {{ co.current_period_end|datefr }}{% endif %}</span>
+          {% elif co.subscription_status == 'suspended' %}
+          <span class="badge badge-cancelled">Suspendu</span>
+          {% elif co.subscription_status == 'past_due' %}
+          <span class="badge badge-cancelled">Paiement en retard</span>
+          {% elif co.subscription_status == 'cancelled' %}
+          <span class="badge badge-draft">Annulé</span>
+          {% else %}
+          <span class="badge badge-draft">Aucun</span>
+          {% endif %}
+        </dd>
+      </div>
+    </dl>
+
+    <div class="company-card-actions">
+      {% if g.company and g.company.id == co.id %}
+      <a class="btn btn-secondary" href="{{ url_for('main.dashboard') }}">{{ icon('dashboard', 16) }} Ouvrir le tableau de bord</a>
+      {% else %}
+      <form method="post" action="{{ url_for('companies.select', company_id=co.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-primary">{{ icon('arrow-right', 16) }} Ouvrir cet espace</button>
+      </form>
+      {% endif %}
+    </div>
+  </article>
+  {% else %}
+  <section class="card">
+    <div class="empty-state">
+      <h3>Aucune entreprise</h3>
+      <p>Créez votre première entreprise pour commencer à facturer.</p>
+      <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('companies.onboarding') }}">{{ icon('plus', 17) }} Créer une entreprise</a></div>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+
+{% if companies %}
+<section class="card card-hint-card">
+  <p class="hint">Vous pouvez appartenir à 5 entreprises maximum et basculer d'un espace à l'autre à tout moment depuis le sélecteur de la barre latérale. Chaque entreprise dispose de ses propres données, devises, paramètres et abonnement.</p>
+</section>
+{% endif %}
+{% endblock %}

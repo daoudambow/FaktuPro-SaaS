@@ -43,7 +43,7 @@
           <td class="nowrap">{{ p.paid_at|datefr }}</td>
           <td><a class="link strong nowrap" href="{{ url_for('invoices.detail', invoice_id=p.invoice_id) }}#paiements">{{ p.invoice_number }}</a></td>
           <td>{{ p.client_name }}</td>
-          <td class="num nowrap strong">{{ p.amount|fcfa }}</td>
+          <td class="num nowrap strong">{{ p.amount|money(p.currency_code) }}</td>
           <td>{{ p.method }}</td>
           <td>{{ p.reference or '—' }}</td>
           <td>{{ m.status_badge(p.invoice_status) }}</td>

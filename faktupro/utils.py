@@ -10,6 +10,16 @@ from pathlib import Path
 
 from flask import current_app, g, request
 
+from .currency import (
+    DEFAULT_CURRENCY,
+    amount_input_value,
+    currency_decimals,
+    currency_name,
+    currency_symbol,
+    format_money,
+    parse_amount as _parse_amount_minor,
+)
+
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -81,13 +91,9 @@ def parse_int(value, minimum: int | None = None, maximum: int | None = None):
     return number
 
 
-def parse_amount(value) -> int | None:
-    """Montant en FCFA (entier positif ou nul), espaces tolérés."""
-    raw = str(value if value is not None else "").strip()
-    raw = raw.replace(" ", "").replace("\u00a0", "").replace("\u202f", "").replace("_", "")
-    if not re.fullmatch(r"\d{1,12}", raw):
-        return None
-    return int(raw)
+def parse_amount(value, decimals: int = 0) -> int | None:
+    """Montant positif ou nul, retourné en unités mineures de la devise."""
+    return _parse_amount_minor(value, decimals)
 
 
 def parse_tax_rate(value) -> float | None:
@@ -161,8 +167,25 @@ def format_number(value) -> str:
     return f"{number:,}".replace(",", " ")
 
 
+def active_currency_decimals() -> int:
+    return currency_decimals(active_currency_code())
+
+
+def active_currency_code() -> str:
+    company = getattr(g, "company", None)
+    if company is not None:
+        try:
+            code = company["base_currency"] if not isinstance(company, dict) else company.get("base_currency")
+            if code:
+                return str(code).upper()
+        except (KeyError, TypeError, IndexError):
+            pass
+    return DEFAULT_CURRENCY
+
+
 def format_fcfa(value) -> str:
-    return f"{format_number(value)} FCFA"
+    """Formate un montant dans la devise de base de l'entreprise active."""
+    return format_money(value, active_currency_code())
 
 
 def format_datefr(value) -> str:
@@ -325,10 +348,25 @@ def client_ip() -> str:
 # ---------------------------------------------------------------------------
 # Paramètres de l'application (table settings)
 # ---------------------------------------------------------------------------
-def get_settings(db) -> dict:
+def _active_company_id(company_id: int | None = None) -> int | None:
+    if company_id is not None:
+        return int(company_id)
+    company = getattr(g, "company", None)
+    if company is not None:
+        try:
+            return int(company["id"] if not isinstance(company, dict) else company.get("id"))
+        except (KeyError, TypeError, ValueError):
+            pass
+    return None
+
+
+def get_settings(db, company_id: int | None = None) -> dict:
     values = dict(DEFAULT_SETTINGS)
+    cid = _active_company_id(company_id)
+    if cid is None:
+        return values
     try:
-        rows = db.execute("SELECT key, value FROM settings").fetchall()
+        rows = db.execute("SELECT key, value FROM settings WHERE company_id = ?", (cid,)).fetchall()
         for row in rows:
             if row["key"] in values:
                 values[row["key"]] = row["value"]
@@ -337,23 +375,29 @@ def get_settings(db) -> dict:
     return values
 
 
-def save_settings(db, data: dict) -> None:
+def save_settings(db, data: dict, company_id: int | None = None) -> None:
+    cid = _active_company_id(company_id)
+    if cid is None:
+        return
     for key, value in data.items():
         db.execute(
             """
-            INSERT INTO settings (key, value) VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            INSERT INTO settings (company_id, key, value) VALUES (?, ?, ?)
+            ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value
             """,
-            (key, str(value)),
+            (cid, key, str(value)),
         )
 
 
-def branding_dir() -> Path:
-    """Dossier où sont stockés les fichiers de marque (logo)."""
+def branding_dir(company_id: int | None = None) -> Path:
+    """Dossier où sont stockés les fichiers de marque (logo) de l'entreprise."""
     db_path = str(current_app.config.get("DATABASE") or "")
     if db_path and db_path != ":memory:":
-        return Path(db_path).resolve().parent / "branding"
-    return Path(current_app.instance_path) / "branding"
+        root = Path(db_path).resolve().parent / "branding"
+    else:
+        root = Path(current_app.instance_path) / "branding"
+    cid = _active_company_id(company_id)
+    return root / f"company_{cid}" if cid else root
 
 
 # ---------------------------------------------------------------------------
@@ -364,10 +408,11 @@ def log_activity(db, action: str, entity: str = "", entity_id: int | None = None
     try:
         db.execute(
             """
-            INSERT INTO activity_log (user_id, user_name, action, entity, entity_id, details, ip)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO activity_log (company_id, user_id, user_name, action, entity, entity_id, details, ip)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                _active_company_id(),
                 user.get("id"),
                 user.get("name", "Système"),
                 action[:60],
@@ -386,6 +431,35 @@ def log_activity(db, action: str, entity: str = "", entity_id: int | None = None
 # ---------------------------------------------------------------------------
 def fcfa_filter(value):
     return format_fcfa(value)
+
+
+def money_filter(value, code=None):
+    return format_money(value, code or active_currency_code())
+
+
+def amount_input_filter(value, code=None):
+    return amount_input_value(value, code or active_currency_code())
+
+
+def currency_symbol_filter(code=None):
+    return currency_symbol(code or active_currency_code())
+
+
+def currency_name_filter(code=None):
+    return currency_name(code or active_currency_code())
+
+
+def currency_decimals_filter(code=None):
+    return currency_decimals(code or active_currency_code())
+
+
+def step_filter(code=None):
+    decimals = currency_decimals(code or active_currency_code())
+    return "1" if decimals == 0 else "0." + ("0" * (decimals - 1)) + "1"
+
+
+def inputmode_filter(code=None):
+    return "numeric" if currency_decimals(code or active_currency_code()) == 0 else "decimal"
 
 
 def num_filter(value):

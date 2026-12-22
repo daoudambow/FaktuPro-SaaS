@@ -47,6 +47,27 @@
 
         <div class="form-row">
           <div class="field">
+            <label for="company_name">Nom de l'entreprise</label>
+            <input class="input" type="text" id="company_name" name="company_name" value="{{ data.company_name }}" maxlength="120" placeholder="Mon Entreprise">
+          </div>
+          <div class="field">
+            <label for="country">Pays</label>
+            <input class="input" type="text" id="country" name="country" value="{{ data.country }}" maxlength="80" placeholder="Sénégal">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="base_currency">Devise de base</label>
+          <select class="input select" id="base_currency" name="base_currency">
+            {% for code, info in currencies.items() %}
+            <option value="{{ code }}" {{ 'selected' if data.base_currency == code }}>{{ code }} — {{ info.name }} ({{ info.symbol }})</option>
+            {% endfor %}
+          </select>
+          <p class="hint">Cette devise est utilisée pour les statistiques et le tableau de bord. Vous pourrez activer d'autres devises dans les paramètres.</p>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
             <label for="password">Mot de passe</label>
             <div class="input-with-btn">
               <input class="input {{ 'input-error' if errors.get('password') }}" type="password" id="password" name="password" autocomplete="new-password" placeholder="8 caractères minimum" required>

@@ -1,88 +1,105 @@
-# FaktuPro
+# FaktuPro SaaS
 
-**FaktuPro** est une application web complète de gestion commerciale et de facturation, pensée pour les PME, indépendants et prestataires de services : clients, produits & services, stock, factures, paiements, rapports et administration.
+**FaktuPro** est une plateforme de gestion commerciale et de facturation en mode **SaaS multi-entreprises**, conçue pour les PME, indépendants et prestataires de services en Afrique : clients, produits & services, stock, factures multidevises, paiements, rapports, abonnements et administration.
 
-Application **Flask + SQLite** autonome, sans dépendance à un service externe :
-- aucune ressource CDN (CSS, JS, icônes et polices servis localement) ;
-- base de données locale dans un simple fichier SQLite (facile à sauvegarder) ;
-- interface en français, responsive (bureau, tablette, mobile) et facture imprimable au format A4 ;
-- sécurité intégrée : CSRF sur tous les formulaires, rôles, mots de passe hachés, en-têtes HTTP stricts (CSP `'self'`).
+- **Multi-entreprises** : un utilisateur peut appartenir à plusieurs entreprises, avec un sélecteur d'entreprise et une isolation stricte des données (`company_id` sur toutes les tables métier).
+- **Multidevises** : 39 devises africaines et internationales, devise de base par entreprise, taux de change configurable, factures et paiements dans la devise choisie, consolidation dans la devise de base.
+- **Abonnements** : essai gratuit de 14 jours, formules Starter / Professional / Business, quotas et activation manuelle ou via Flutterwave / Paystack / CinetPay.
+- **Authentification complète** : inscription, vérification d'e-mail, mot de passe oublié, invitations d'équipe, limitation des tentatives de connexion.
+- **Console superadmin** `/plateforme` : entreprises, abonnements, transactions, formules.
+- **Sécurité** : CSRF, rôles, mots de passe hachés, CSP stricte, requêtes SQL paramétrées, échappement Jinja2.
+
+Application **Flask + SQLite**, sans CDN : CSS, JS, icônes et polices sont servis localement.
 
 ---
 
 ## Sommaire
 
-1. [Fonctionnalités](#fonctionnalités)
-2. [Aperçu des rôles](#aperçu-des-rôles)
-3. [Installation](#installation)
-4. [Configuration (`.env`)](#configuration-env)
-5. [Premier démarrage](#premier-démarrage)
-6. [Lancement du serveur](#lancement-du-serveur)
-7. [Commandes CLI](#commandes-cli)
-8. [Structure du projet](#structure-du-projet)
-9. [Sécurité](#sécurité)
-10. [Sauvegarde et restauration](#sauvegarde-et-restauration)
-11. [Tests](#tests)
-12. [Dépannage](#dépannage)
+1. [Formules et quotas](#formules-et-quotas)
+2. [Fonctionnalités](#fonctionnalités)
+3. [Rôles et accès](#rôles-et-accès)
+4. [Installation](#installation)
+5. [Configuration (`.env`)](#configuration-env)
+6. [Premier démarrage](#premier-démarrage)
+7. [Lancement du serveur](#lancement-du-serveur)
+8. [E-mails et paiements](#e-mails-et-paiements)
+9. [Migration d'une ancienne base](#migration-dune-ancienne-base)
+10. [Commandes CLI](#commandes-cli)
+11. [Structure du projet](#structure-du-projet)
+12. [Tests](#tests)
+13. [Sécurité](#sécurité)
+14. [Sauvegarde et déploiement](#sauvegarde-et-déploiement)
+15. [Dépannage](#dépannage)
+
+---
+
+## Formules et quotas
+
+Prix exprimés en XOF (unités mineures). Essai gratuit de 14 jours en Professional à l'inscription.
+
+| Limite | Starter | Professional | Business |
+| --- | ---: | ---: | ---: |
+| Prix mensuel | 9 900 FCFA | 24 900 FCFA | 59 900 FCFA |
+| Prix annuel | 99 000 FCFA | 249 000 FCFA | 599 000 FCFA |
+| Utilisateurs | 3 | 10 | Illimité |
+| Clients | 100 | 1 000 | Illimité |
+| Produits | 100 | 1 000 | Illimité |
+| Factures / mois | 100 | Illimité | Illimité |
+| Multidevises | Non | Oui | Oui |
+| Rapports avancés | Non | Oui | Oui |
+| Exports CSV | Non | Oui | Oui |
+| Support | E-mail | Prioritaire | Dédié |
+
+Les quotas sont vérifiés côté serveur à chaque création (utilisateurs, clients, produits, factures). Le dépassement affiche un message explicite et renvoie vers `/abonnement`.
 
 ---
 
 ## Fonctionnalités
 
 ### Facturation
-- Création de factures avec **lignes dynamiques** (ajout / suppression de lignes sans rechargement de page), choix d'un produit ou saisie libre.
-- Numérotation automatique par année : `FAC-2026-0001` (préfixe configurable dans les paramètres).
-- Calcul en direct côté client et contrôle strict côté serveur : sous-total, remise, TVA (taux par défaut configurable), total TTC, reste à payer.
-- Cycle de vie maîtrisé :
-  - **Brouillon** → modifiable et supprimable ;
-  - **Envoyée** → validation qui **décrémente le stock** des produits (refus si stock insuffisant) ;
-  - **Partiellement payée** / **Payée** → recalculées automatiquement à chaque paiement ;
-  - **Annulée** → possible uniquement sans paiement, avec **restauration du stock**.
-- Vue détaillée, impression A4 avec **montant en lettres** (français), coordonnées de l'entreprise, mentions NINEA / RCCM / bancaires et pied de page personnalisable.
-- Filtres par statut et recherche (numéro, client, société).
+- Lignes dynamiques (ajout / suppression sans rechargement), produit du catalogue ou saisie libre.
+- Numérotation automatique par année : `FAC-2026-0001` (préfixe configurable).
+- Calcul serveur strict : sous-total, remise, TVA, total TTC, reste à payer.
+- Cycle de vie : **brouillon** → **envoyée** (décrémente le stock) → **partiellement payée** / **payée** → **annulée** (restaure le stock, si aucun paiement).
+- Devise de la facture, taux de change vers la devise de base, montants en unités mineures et décimales adaptées (XOF 0, EUR/USD 2, TND 3…).
+- Impression A4 avec montant en lettres dans la devise de la facture, mentions NINEA / RCCM / bancaires et pied de page personnalisable.
 
-### Clients
-- Fiche complète : nom, société, e-mail, téléphone, adresse, ville, NINEA, notes.
-- Recherche instantanée par formulaire, fiche client avec historique des factures et chiffre d'affaires.
-- Suppression protégée : impossible si le client possède des factures.
+### Clients et produits
+- Fiche client complète, recherche, historique des factures et chiffre d'affaires.
+- Articles physiques (stock, seuil d'alerte, coût, marge) ou prestations de service.
+- SKU unique, catégories, unité, activation / désactivation, alertes de stock.
+- Suppression protégée si le client ou le produit est utilisé dans une facture.
 
-### Produits & services
-- Articles physiques (stock suivi, **seuil d'alerte**, coût, marge) ou prestations de service (sans stock).
-- SKU unique (normalisé en majuscules), catégories, unité, activation / désactivation.
-- Filtres : tous, stock bas, ruptures, services.
-- Suppression impossible si le produit est utilisé dans une facture (désactivation possible à la place ; les références historiques sont conservées).
-- Alertes de stock sur le tableau de bord.
-
-### Paiements
-- Enregistrement d'un paiement sur facture envoyée ou partiellement payée : montant, mode (**Espèces, Virement, Wave, Orange Money, Chèque, Autre**), date, référence.
+### Paiements et rapports
+- Paiement partiel ou total, modes **Espèces, Virement, Wave, Orange Money, Chèque, Autre**, date et référence.
 - Refus des montants nuls, négatifs ou supérieurs au reste à payer.
-- Liste globale filtrable, suppression d'un paiement réservée à l'administrateur (le statut de la facture est recalculé).
+- Tableau de bord : CA facturé, encaissé, reste à recouvrer, retards, brouillons, alertes de stock, graphique 6 mois.
+- Rapports : CA mensuel, top clients, modes de paiement, produits les plus vendus.
+- Exports CSV (factures, paiements) compatibles Excel, avec neutralisation des formules.
 
-### Tableau de bord & rapports
-- Indicateurs : chiffre d'affaires facturé, encaissé, reste à recouvrer, retards, brouillons, nombre de clients, alertes de stock.
-- Graphique du chiffre d'affaires sur les 6 derniers mois.
-- Dernières factures et **journal d'activité** récent.
-- Rapports : chiffre d'affaires mensuel, top clients, répartition des modes de paiement, produits les plus vendus.
-- **Exports CSV** (factures et paiements) compatibles Excel (séparateur `;`, BOM UTF-8), avec neutralisation des formules (anti-injection CSV).
-
-### Administration
-- Gestion des utilisateurs : création, modification, activation / désactivation, rôles `admin` et `agent`.
-- Garde-fous : un administrateur ne peut pas se retirer ses propres droits ni désactiver son compte ; impossible de supprimer / désactiver le dernier administrateur actif.
+### SaaS et administration
+- Inscription publique, création automatique de l'entreprise et de l'essai, vérification d'e-mail.
+- Invitations d'équipe par e-mail, acceptation et création du membership.
+- Sélecteur d'entreprise, création de nouvelles entreprises (limite de 5 par compte).
+- Paramètres par entreprise : identité, coordonnées, NINEA/RCCM, banque, préfixe, TVA, délais, pied de page, logo, devise de base.
+- Gestion des devises activées et de leur taux de change.
 - Journal d'activité filtrable et paginé.
-- Paramètres de l'entreprise : identité (nom, forme juridique, capital, slogan, logo), coordonnées (adresse, ville, pays, téléphone, WhatsApp, e-mail, site web), NINEA, RCCM, coordonnées bancaires, préfixe de facture, TVA par défaut, délai de paiement, mode de paiement par défaut, notes et conditions de règlement par défaut, pied de page, seuil d'alerte de stock par défaut.
+- Console superadmin : liste des entreprises, suspension/reprise, changement de formule, essai, validation des transactions.
 
 ---
 
-## Aperçu des rôles
+## Rôles et accès
 
-| Action | Agent | Administrateur |
-| --- | :---: | :---: |
-| Tableau de bord, clients, produits, factures, paiements, rapports | Oui | Oui |
-| Supprimer un paiement | Non | Oui |
-| Administration (utilisateurs, journal, paramètres) | Non (403) | Oui |
-| Modifier son profil / son mot de passe | Oui | Oui |
+| Action | Agent | Admin d'entreprise | Superadmin |
+| --- | :---: | :---: | :---: |
+| Factures, clients, produits, paiements, rapports | Oui | Oui | Oui |
+| Supprimer un paiement | Non | Oui | Oui |
+| Utilisateurs, journal, paramètres, devises | Non (403) | Oui | Oui |
+| Abonnement (consultation) | Oui | Oui | Oui |
+| Choisir / annuler une formule | Non | Oui | Oui |
+| Console `/plateforme` | Non (403) | Non (403) | Oui |
 
-Le **premier compte créé** (via `/setup` ou `create-admin`) reçoit automatiquement le rôle `admin`.
+Le premier compte créé via `/setup` ou `create-admin` est **superadmin** et administrateur de sa première entreprise.
 
 ---
 
@@ -93,7 +110,7 @@ Prérequis : **Python 3.11 ou supérieur** (testé avec Python 3.13).
 ### Windows (PowerShell)
 
 ```powershell
-cd FaktuPro
+cd FaktuPro-SaaS
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -103,7 +120,7 @@ Copy-Item .env.example .env
 ### Linux / macOS
 
 ```bash
-cd FaktuPro
+cd FaktuPro-SaaS
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -115,17 +132,24 @@ cp .env.example .env
 
 ## Configuration (`.env`)
 
-Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage. Copiez `.env.example` et adaptez les valeurs :
+Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage.
 
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
 | `APP_ENV` | `development` ou `production` | `development` |
 | `SECRET_KEY` | Clé de signature des sessions — **obligatoire en production** | clé temporaire en développement |
+| `APP_URL` | URL publique (liens e-mail, retours de paiement) | URL de la requête |
 | `DATABASE_PATH` | Chemin du fichier SQLite | `instance/faktupro.sqlite` |
-| `PROXY_COUNT` | Nombre de proxys de confiance devant l'application (reverse proxy) | `0` (dev) / `1` (prod) |
-| `HOST` | Interface d'écoute du serveur de développement (`app.py`) | `127.0.0.1` |
-| `PORT` | Port d'écoute du serveur de développement | `5000` |
-| `FLASK_DEBUG` | `1` pour activer le rechargement automatique (développement uniquement) | `0` |
+| `PROXY_COUNT` | Nombre de proxys de confiance devant l'application | `0` (dev) / `1` (prod) |
+| `HOST`, `PORT`, `FLASK_DEBUG` | Serveur de développement | `127.0.0.1`, `5000`, `0` |
+| `MAIL_FROM` | Expéditeur des e-mails | `no-reply@faktupro.africa` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Serveur SMTP | vide |
+| `SMTP_SSL`, `SMTP_STARTTLS` | Sécurité de la connexion SMTP | `0`, `1` |
+| `PAYMENT_PROVIDER` | `manual`, `flutterwave`, `paystack` ou `cinetpay` | `manual` |
+| `FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_WEBHOOK_HASH` | Clés Flutterwave | vide |
+| `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCY` | Clés Paystack | vide, `XOF` |
+| `CINETPAY_API_KEY`, `CINETPAY_SITE_ID`, `CINETPAY_SECRET_KEY` | Clés CinetPay | vide |
+| `ALLOW_DEMO_SEED` | Autoriser `seed-demo` en production | `0` |
 
 Générer une clé solide :
 
@@ -139,16 +163,16 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 ## Premier démarrage
 
-Au premier lancement, la base SQLite et le schéma sont créés automatiquement. Il n'existe encore aucun utilisateur : l'application redirige vers `/setup`.
+Au premier lancement, la base et le schéma sont créés automatiquement. Aucun utilisateur n'existe : l'application redirige vers `/setup`.
 
 ### Option A — Assistant web (recommandé)
 
-1. Démarrez le serveur (voir ci-dessous).
+1. Démarrez le serveur.
 2. Ouvrez `http://127.0.0.1:5000/` : vous êtes redirigé vers `/setup`.
-3. Créez le compte administrateur (nom, e-mail, mot de passe de 8 caractères minimum).
-4. Vous êtes connecté et arrivez sur le tableau de bord.
+3. Créez le compte superadmin et sa première entreprise.
+4. Vous arrivez sur le tableau de bord ; la console `/plateforme` est accessible.
 
-Une fois un administrateur créé, `/setup` est définitivement fermé.
+Une fois un utilisateur créé, `/setup` est définitivement fermé. Les entreprises suivantes s'inscrivent via `/inscription`.
 
 ### Option B — Ligne de commande
 
@@ -156,15 +180,13 @@ Une fois un administrateur créé, `/setup` est définitivement fermé.
 flask --app app create-admin
 ```
 
-La commande demande le nom, l'e-mail et le mot de passe (saisie masquée avec confirmation).
-
 ### Données de démonstration (facultatif)
 
 ```bash
 flask --app app seed-demo
 ```
 
-Insère 4 clients, des produits (services et matériel avec stock) et quelques factures de démonstration. La commande n'insère des données que si les tables correspondantes sont vides. Elle est refusée en production sauf si `ALLOW_DEMO_SEED=1` est défini.
+La commande n'insère des données que si les tables sont vides. Elle est refusée en production sauf si `ALLOW_DEMO_SEED=1`.
 
 ---
 
@@ -176,8 +198,6 @@ Insère 4 clients, des produits (services et matériel avec stock) et quelques f
 python app.py
 ```
 
-Ouvrez ensuite `http://127.0.0.1:5000`.
-
 ### Production
 
 Utilisez un serveur WSGI (Gunicorn sous Linux/macOS, Waitress sous Windows) avec `wsgi.py` :
@@ -186,11 +206,41 @@ Utilisez un serveur WSGI (Gunicorn sous Linux/macOS, Waitress sous Windows) avec
 # Linux / macOS
 gunicorn --workers 2 --bind 127.0.0.1:8000 wsgi:app
 
-# Windows (installer waitress au préalable : pip install waitress)
+# Windows
+pip install waitress
 waitress-serve --listen=127.0.0.1:8000 wsgi:app
 ```
 
-Placez l'application derrière un reverse proxy HTTPS (Nginx, Caddy…) et définissez `APP_ENV=production`, `SECRET_KEY` et `PROXY_COUNT` en conséquence.
+Placez l'application derrière un reverse proxy HTTPS (Nginx, Caddy, Cloudflare…) et définissez `APP_ENV=production`, `SECRET_KEY`, `APP_URL` et `PROXY_COUNT`.
+
+---
+
+## E-mails et paiements
+
+### E-mails
+
+Sans SMTP configuré, les messages sont **journalisés dans la table `email_outbox`** (consultable en base) et l'application continue de fonctionner. Cela permet de tester l'inscription, la vérification et la réinitialisation en développement. Renseignez `SMTP_*` pour un envoi réel.
+
+### Abonnements
+
+- `PAYMENT_PROVIDER=manual` (défaut) : la demande crée une transaction `pending`, validée par le superadmin depuis `/plateforme`.
+- `flutterwave`, `paystack`, `cinetpay` : l'application crée une URL de paiement et expose un webhook signé sur `/abonnement/webhook/<provider>`. **Un compte marchand et les clés correspondantes sont nécessaires.** La validation manuelle reste disponible depuis la console en cas de besoin.
+
+Aucune clé n'est codée en dur : tout passe par `.env`.
+
+---
+
+## Migration d'une ancienne base
+
+Placez l'ancienne base FaktuPro (mono-entreprise) à l'emplacement `DATABASE_PATH`. Au démarrage, `init_db` détecte l'ancien schéma (table `clients` sans `company_id`) et :
+
+- crée une entreprise « entreprise principale » reprenant les paramètres existants ;
+- rattache tous les utilisateurs, clients, produits, factures, paiements et journaux à cette entreprise ;
+- convertit les montants existants en XOF (devise de base) ;
+- crée un abonnement Professional et un essai de 14 jours ;
+- conserve les identifiants et mots de passe.
+
+Sauvegardez toujours la base avant une migration.
 
 ---
 
@@ -209,56 +259,69 @@ Sous Windows sans activation de l'environnement virtuel : `.\.venv\Scripts\pytho
 ## Structure du projet
 
 ```text
-FaktuPro/
-├── app.py                     # Point d'entrée développement (python app.py)
-├── wsgi.py                    # Point d'entrée WSGI (gunicorn / waitress)
-├── requirements.txt           # Flask, python-dotenv, gunicorn
-├── .env.example               # Modèle de configuration
+FaktuPro-SaaS/
+├── app.py                     # Point d'entrée développement
+├── wsgi.py                    # Point d'entrée WSGI
+├── requirements.txt
+├── .env.example
 ├── faktupro/
-│   ├── __init__.py            # Fabrique create_app, sécurité, filtres, CLI
-│   ├── db.py                  # Connexion SQLite (WAL, clés étrangères)
-│   ├── schema.sql             # Schéma de la base (tables, index, contraintes)
-│   ├── decorators.py          # login_required, admin_required
-│   ├── utils.py               # Validation, formatage FCFA/dates, montant en lettres
-│   ├── seed.py                # Données de démonstration
-│   ├── auth.py                # /setup, /login, /logout, /profil
-│   ├── main.py                # / et /dashboard
+│   ├── __init__.py            # Fabrique create_app, sécurité, contexte, filtres, CLI
+│   ├── db.py                  # SQLite, schéma SaaS, migration ancienne base
+│   ├── schema.sql             # Tables, index, contraintes multi-entreprises
+│   ├── auth.py                # Setup, inscription, vérification, login, reset, profil
+│   ├── companies.py           # Entreprises, sélection, invitations
+│   ├── tenancy.py             # Memberships et entreprises actives
+│   ├── billing.py             # Formules, quotas, abonnements, transactions
+│   ├── platform.py            # Console superadmin /plateforme
+│   ├── currency.py            # 39 devises, taux, conversion, montant en lettres
+│   ├── emails.py              # SMTP + journal email_outbox
+│   ├── tokens.py              # Jetons vérification / reset / invitations
+│   ├── main.py                # Landing, dashboard
 │   ├── clients.py             # CRUD clients
-│   ├── products.py            # CRUD produits & services
+│   ├── products.py            # CRUD produits
 │   ├── invoices.py            # Factures, paiements, impression
 │   ├── reports.py             # Rapports et exports CSV
-│   ├── admin.py               # Utilisateurs, journal, paramètres
-│   ├── templates/             # Templates Jinja2 (interface + impression A4)
-│   └── static/
-│       ├── css/app.css        # Feuille de style unique
-│       ├── js/app.js          # Interactions (menu, lignes de facture, totaux…)
-│       └── favicon.svg
+│   ├── admin.py               # Utilisateurs, journal, paramètres, devises
+│   ├── seed.py                # Données de démonstration
+│   ├── templates/             # Jinja2 (app, public, impression A4)
+│   └── static/                # CSS, JS, favicon
 ├── tests/
-│   └── test_faktupro.py       # Suite unittest (base temporaire isolée)
+│   ├── test_faktupro.py       # Suite historique (32 tests)
+│   └── test_saas.py           # Isolation, devises, abonnements, auth (11 tests)
 └── instance/                  # Base SQLite créée à l'exécution (ignorée par Git)
 ```
 
 ---
 
-## Sécurité
+## Tests
 
-- **Aucun secret dans le code** : tout passe par `.env` (non versionné) ; `.env.example` ne contient que des valeurs d'exemple.
-- **Mots de passe** hachés avec l'algorithme recommandé par Werkzeug (scrypt, sel aléatoire).
-- **CSRF** : jeton unique par session exigé sur chaque requête `POST` (formulaires et actions), comparaison à temps constant.
-- **Contrôle d'accès** : `login_required` sur toutes les pages internes, `admin_required` sur l'administration et la suppression des paiements ; vérification du rôle et de l'état actif du compte à chaque requête ; invalidation des autres sessions après changement de mot de passe (`session_epoch`).
-- **Validation serveur** des entrées (longueurs, formats, e-mails, dates, montants, listes blanches de statuts et modes de paiement) et **requêtes SQL paramétrées**.
-- **Échappement automatique Jinja2** de toutes les données affichées ; neutralisation des formules dans les exports CSV.
-- **En-têtes HTTP** : `Content-Security-Policy` stricte (`default-src 'self'`, aucun script ni style inline, aucun CDN), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`.
-- **Sessions** : cookies `HttpOnly`, `SameSite=Lax`, `Secure` en production, durée de vie 12 heures.
-- **Anti-abus** : limitation de tentatives sur la connexion et la création de compte initial.
-- **Taille des requêtes** limitée à 1 Mo ; pages d'erreur 400/403/404/405/413/500 personnalisées.
-- **Journal d'activité** : connexions, créations, modifications, suppressions et actions sensibles.
+La suite utilise `unittest` et une base SQLite temporaire isolée.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+**43 tests** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Starter**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe** et **console plateforme**.
 
 ---
 
-## Sauvegarde et restauration
+## Sécurité
 
-Toutes les données tiennent dans un seul fichier SQLite (`instance/faktupro.sqlite` par défaut, ou `DATABASE_PATH`).
+- **Aucun secret dans le code** : tout passe par `.env` (non versionné).
+- **Mots de passe** hachés (scrypt, sel aléatoire), invalidation des sessions après changement (`session_epoch`).
+- **CSRF** sur chaque `POST`, comparaison à temps constant.
+- **Isolation** : toutes les requêtes métier filtrent par `company_id` ; vérification du membership à chaque requête ; accès refusé (404/403) aux données d'une autre entreprise.
+- **Validation serveur** des entrées (longueurs, formats, e-mails, dates, montants, listes blanches) et requêtes SQL paramétrées.
+- **Échappement Jinja2** et neutralisation des formules CSV.
+- **En-têtes HTTP** : CSP stricte (`default-src 'self'`, aucun inline), `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS en production.
+- **Anti-abus** : limitation des tentatives de connexion et d'inscription, taille des requêtes limitée à 1 Mo.
+- **Journal d'activité** par entreprise.
+
+---
+
+## Sauvegarde et déploiement
+
+Toutes les données tiennent dans un fichier SQLite (`instance/faktupro.sqlite` ou `DATABASE_PATH`).
 
 ```powershell
 # Windows : sauvegarde à froid
@@ -270,19 +333,15 @@ Copy-Item instance\faktupro.sqlite "sauvegarde-faktupro-$(Get-Date -Format yyyyM
 cp instance/faktupro.sqlite "sauvegarde-faktupro-$(date +%Y%m%d-%H%M).sqlite"
 ```
 
-> La base utilise le mode WAL (`faktupro.sqlite-wal`, `faktupro.sqlite-shm`). Pour une sauvegarde fiable, arrêtez le serveur avant de copier le fichier, ou utilisez `sqlite3 instance/faktupro.sqlite ".backup sauvegarde.sqlite"`.
+> La base utilise le mode WAL (`-wal`, `-shm`). Pour une sauvegarde fiable, arrêtez le serveur ou utilisez `sqlite3 instance/faktupro.sqlite ".backup sauvegarde.sqlite"`.
 
----
+### Déploiement recommandé
 
-## Tests
-
-La suite de tests repose uniquement sur `unittest` (aucune dépendance supplémentaire) et utilise une base SQLite temporaire isolée — elle ne touche pas à votre base de données de travail.
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-Les tests couvrent notamment : première installation et fermeture de `/setup`, connexion / déconnexion, CSRF, en-têtes de sécurité et absence de code inline, CRUD clients et produits, recherche et filtres, création / validation / paiement / annulation de factures avec mouvements de stock, validations métier, permissions `admin` / `agent`, paramètres, journal d'activité, exports CSV (y compris neutralisation des formules) et échappement XSS.
+- **Hébergement** : Render, Railway ou Fly.io avec un **disque persistant** monté pour `instance/` (sans disque persistant, la base SQLite est perdue à chaque redéploiement).
+- **HTTPS obligatoire** en production, `APP_ENV=production`, `SECRET_KEY` fort, `APP_URL` public.
+- **Sauvegardes** régulières du fichier SQLite (ou migration vers PostgreSQL pour des volumes plus élevés).
+- **Stockage des logos** : le dossier `instance/branding` doit être persistant. Le stockage S3 est une évolution recommandée pour un déploiement multi-instances.
+- **PostgreSQL** n'est pas encore branché dans cette version : le schéma et les requêtes sont spécifiques à SQLite. La migration est l'étape suivante pour la montée en charge.
 
 ---
 
@@ -290,9 +349,11 @@ Les tests couvrent notamment : première installation et fermeture de `/setup`, 
 
 | Problème | Piste |
 | --- | --- |
-| `ModuleNotFoundError: No module named 'flask'` | Utilisez le Python de l'environnement virtuel : `.\.venv\Scripts\python.exe app.py` (Windows) ou activez `.venv`. |
-| L'application redirige toujours vers `/setup` | La base est vide : créez le premier administrateur. |
-| `/setup` redirige vers `/login` | Un administrateur existe déjà ; connectez-vous ou utilisez `create-admin` pour un autre compte. |
-| `SECRET_KEY est obligatoire` | Renseignez `SECRET_KEY` dans `.env` ou retirez `APP_ENV=production` en local. |
-| Port 5000 déjà utilisé | Modifiez `PORT` dans `.env` (par exemple `PORT=5001`). |
-| Le fichier SQLite est verrouillé sous Windows | Arrêtez le serveur avant de copier / supprimer le fichier de base. |
+| `ModuleNotFoundError: No module named 'flask'` | Utilisez le Python de l'environnement virtuel ou activez `.venv`. |
+| L'application redirige toujours vers `/setup` | La base est vide : créez le premier compte. |
+| `/setup` redirige vers `/login` | Un utilisateur existe déjà ; connectez-vous ou utilisez `create-admin`. |
+| `SECRET_KEY est obligatoire` | Renseignez `SECRET_KEY` dans `.env`. |
+| E-mails non reçus | Renseignez `SMTP_*` ; sinon les messages restent dans `email_outbox`. |
+| Paiement d'abonnement bloqué | En mode `manual`, validez la transaction depuis `/plateforme`. |
+| Accès refusé à une entreprise | L'utilisateur n'a pas de membership actif pour cette entreprise. |
+| Base SQLite verrouillée sous Windows | Arrêtez le serveur avant de copier / supprimer le fichier. |

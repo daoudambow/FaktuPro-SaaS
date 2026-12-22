@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: faktupro
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /sante
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: APP_URL
+        sync: false
+      - key: DATABASE_PATH
+        value: /app/instance/faktupro.sqlite
+      - key: PROXY_COUNT
+        value: "1"
+      - key: PAYMENT_PROVIDER
+        value: manual
+      - key: MAIL_FROM
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_STARTTLS
+        value: "1"
+      - key: SMTP_SSL
+        value: "0"
+    disk:
+      name: faktupro-data
+      mountPath: /app/instance
+      sizeGB: 1

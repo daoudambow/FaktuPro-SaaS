@@ -118,38 +118,16 @@
   }
 
   /* ------------------------------------------------------------------------
-     Formulaire de facture : lignes dynamiques et totaux en direct
+     Formulaire de facture : lignes dynamiques et totaux multidevises
      ------------------------------------------------------------------------ */
-  function formatNumber(value) {
-    var number = Math.round(Number(value) || 0);
+  function formatAmount(major, decimals, symbol) {
+    var number = Number(major) || 0;
     var sign = number < 0 ? "-" : "";
-    var digits = String(Math.abs(number));
-    return sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  }
-
-  function formatFcfa(value) {
-    return formatNumber(value) + " FCFA";
-  }
-
-  function parseAmount(value) {
-    var raw = String(value == null ? "" : value).trim().replace(/[\s\u00a0\u202f_]/g, "");
-    if (!/^\d+$/.test(raw)) {
-      return 0;
-    }
-    var number = parseInt(raw, 10);
-    return isFinite(number) ? number : 0;
-  }
-
-  function parseRate(value) {
-    var raw = String(value == null ? "" : value).trim().replace(",", ".");
-    if (!raw) {
-      return 0;
-    }
-    var number = parseFloat(raw);
-    if (!isFinite(number) || number < 0) {
-      return 0;
-    }
-    return Math.min(number, 100);
+    var rendered = Math.abs(number).toLocaleString("fr-FR", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+    return sign + rendered + (symbol ? " " + symbol : "");
   }
 
   function initInvoiceForm() {
@@ -163,11 +141,22 @@
     var addButton = form.querySelector("[data-add-line]");
     var discountInput = form.querySelector("[data-discount]");
     var taxInput = form.querySelector("[data-tax-rate]");
+    var currencySelect = form.querySelector("[data-currency-select]");
+    var rateNote = form.querySelector("[data-rate-text]");
     var MAX_LINES = 60;
 
     if (!tbody || !template) {
       return;
     }
+
+    var baseCode = form.getAttribute("data-base-code") || "";
+    var baseDecimals = parseInt(form.getAttribute("data-base-decimals") || "0", 10) || 0;
+    var currency = {
+      code: form.getAttribute("data-currency-code") || baseCode,
+      decimals: parseInt(form.getAttribute("data-currency-decimals") || "0", 10) || 0,
+      symbol: form.getAttribute("data-currency-symbol") || "",
+      rate: parseFloat(form.getAttribute("data-exchange-rate") || "1") || 1
+    };
 
     var summary = {
       subtotal: form.querySelector('[data-summary="subtotal"]'),
@@ -177,10 +166,41 @@
       total: form.querySelector('[data-summary="total"]')
     };
 
+    function scale(decimals) {
+      return Math.pow(10, decimals);
+    }
+
+    function formatMinor(minor) {
+      return formatAmount(Number(minor) / scale(currency.decimals), currency.decimals, currency.symbol);
+    }
+
+    function parseAmount(value) {
+      var raw = String(value == null ? "" : value).trim()
+        .replace(/[\s\u00a0\u202f_]/g, "")
+        .replace(",", ".");
+      if (!/^\d+(\.\d+)?$/.test(raw)) {
+        return 0;
+      }
+      var number = parseFloat(raw);
+      if (!isFinite(number)) {
+        return 0;
+      }
+      return Math.round(number * scale(currency.decimals));
+    }
+
+    function amountValue(minor) {
+      return (Number(minor) / scale(currency.decimals)).toFixed(currency.decimals);
+    }
+
+    function convertMinor(minor, from, to) {
+      var baseMajor = (Number(minor) / scale(from.decimals)) * (from.rate || 1);
+      return Math.round((baseMajor / (to.rate || 1)) * scale(to.decimals));
+    }
+
     function rowTotal(row) {
       var qtyInput = row.querySelector("[data-line-qty]");
       var priceInput = row.querySelector("[data-line-price]");
-      var quantity = Math.max(0, parseInt(parseAmount(qtyInput ? qtyInput.value : "0"), 10) || 0);
+      var quantity = Math.max(0, parseInt(qtyInput ? qtyInput.value : "0", 10) || 0);
       var price = parseAmount(priceInput ? priceInput.value : "0");
       return quantity * price;
     }
@@ -188,7 +208,7 @@
     function updateLine(row) {
       var target = row.querySelector("[data-line-total]");
       if (target) {
-        target.textContent = formatFcfa(rowTotal(row));
+        target.textContent = formatMinor(rowTotal(row));
       }
     }
 
@@ -206,7 +226,11 @@
       if (appliedDiscount < 0) {
         appliedDiscount = 0;
       }
-      var rate = parseRate(taxInput ? taxInput.value.replace(",", ".") : "0");
+      var rate = parseFloat(taxInput ? String(taxInput.value).replace(",", ".") : "0");
+      if (!isFinite(rate) || rate < 0) {
+        rate = 0;
+      }
+      rate = Math.min(rate, 100);
       var taxable = subtotal - appliedDiscount;
       var tax = taxable > 0 ? Math.round((taxable * rate) / 100) : 0;
       if (taxable === 0 || rate === 0) {
@@ -215,19 +239,19 @@
       var total = taxable + tax;
 
       if (summary.subtotal) {
-        summary.subtotal.textContent = formatFcfa(subtotal);
+        summary.subtotal.textContent = formatMinor(subtotal);
       }
       if (summary.discount) {
-        summary.discount.textContent = "- " + formatFcfa(appliedDiscount);
+        summary.discount.textContent = "- " + formatMinor(appliedDiscount);
       }
       if (summary.rate) {
-        summary.rate.textContent = taxInput && taxInput.value.trim() !== "" ? taxInput.value.trim() : "0";
+        summary.rate.textContent = taxInput && String(taxInput.value).trim() !== "" ? String(taxInput.value).trim() : "0";
       }
       if (summary.tax) {
-        summary.tax.textContent = formatFcfa(tax);
+        summary.tax.textContent = formatMinor(tax);
       }
       if (summary.total) {
-        summary.total.textContent = formatFcfa(total);
+        summary.total.textContent = formatMinor(total);
       }
 
       if (addButton) {
@@ -235,6 +259,75 @@
         addButton.disabled = atLimit;
         addButton.title = atLimit ? "Maximum " + MAX_LINES + " lignes atteint." : "";
       }
+    }
+
+    function stepFor(decimals) {
+      return decimals > 0 ? "0." + new Array(decimals).join("0") + "1" : "1";
+    }
+
+    function syncCurrencyMeta() {
+      form.setAttribute("data-currency-code", currency.code);
+      form.setAttribute("data-currency-decimals", String(currency.decimals));
+      form.setAttribute("data-currency-symbol", currency.symbol);
+      form.setAttribute("data-exchange-rate", String(currency.rate));
+
+      form.querySelectorAll("[data-currency-symbol]").forEach(function (el) {
+        el.textContent = currency.symbol;
+      });
+      form.querySelectorAll("[data-currency-code-label]").forEach(function (el) {
+        el.textContent = currency.code;
+      });
+
+      var step = stepFor(currency.decimals);
+      var mode = currency.decimals > 0 ? "decimal" : "numeric";
+      tbody.querySelectorAll("[data-line-price]").forEach(function (el) {
+        el.setAttribute("step", step);
+        el.setAttribute("inputmode", mode);
+      });
+      if (discountInput) {
+        discountInput.setAttribute("step", step);
+        discountInput.setAttribute("inputmode", mode);
+      }
+      if (rateNote) {
+        rateNote.textContent = currency.code === baseCode
+          ? "Facture dans la devise de base (" + baseCode + ")."
+          : "1 " + currency.code + " = " + currency.rate + " " + baseCode + ".";
+      }
+    }
+
+    function refreshProductPrices() {
+      tbody.querySelectorAll("[data-line-product]").forEach(function (select) {
+        Array.prototype.forEach.call(select.options, function (option) {
+          var baseMinor = option.getAttribute("data-price-base");
+          if (!option.value || baseMinor === null || baseMinor === "") {
+            return;
+          }
+          var baseMajor = Number(baseMinor) / scale(baseDecimals);
+          var converted = Math.round((baseMajor / (currency.rate || 1)) * scale(currency.decimals));
+          option.setAttribute("data-price", amountValue(converted));
+        });
+      });
+    }
+
+    function applyCurrency(next) {
+      var old = currency;
+      var convertedPrices = [];
+      tbody.querySelectorAll("[data-line-price]").forEach(function (input) {
+        convertedPrices.push([input, parseAmount(input.value)]);
+      });
+      var convertedDiscount = discountInput ? parseAmount(discountInput.value) : 0;
+
+      currency = next;
+      convertedPrices.forEach(function (pair) {
+        pair[0].value = amountValue(convertMinor(pair[1], old, next));
+      });
+      if (discountInput) {
+        discountInput.value = amountValue(convertMinor(convertedDiscount, old, next));
+      }
+
+      syncCurrencyMeta();
+      refreshProductPrices();
+      updateSummary();
     }
 
     function wireRow(row) {
@@ -341,6 +434,23 @@
       input.addEventListener("change", updateSummary);
     });
 
+    if (currencySelect) {
+      currencySelect.addEventListener("change", function () {
+        var option = currencySelect.options[currencySelect.selectedIndex];
+        if (!option) {
+          return;
+        }
+        applyCurrency({
+          code: option.value,
+          decimals: parseInt(option.getAttribute("data-decimals") || "0", 10) || 0,
+          symbol: option.getAttribute("data-symbol") || "",
+          rate: parseFloat(option.getAttribute("data-rate") || "1") || 1
+        });
+      });
+    }
+
+    syncCurrencyMeta();
+    refreshProductPrices();
     updateSummary();
   }
 

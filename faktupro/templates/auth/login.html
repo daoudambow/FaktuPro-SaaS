@@ -44,6 +44,7 @@
         <div class="field">
           <div class="label-row">
             <label for="password">Mot de passe</label>
+            <a class="link small" href="{{ url_for('auth.forgot_password') }}">Mot de passe oublié ?</a>
           </div>
           <div class="input-with-btn">
             <input class="input" type="password" id="password" name="password" autocomplete="current-password" placeholder="Votre mot de passe" required>
@@ -56,6 +57,7 @@
         </button>
       </form>
 
+      <p class="auth-switch">Pas encore de compte ? <a class="link" href="{{ url_for('auth.register') }}">Créer mon espace gratuit</a></p>
       <p class="auth-note">Protégé contre les tentatives répétées et les requêtes frauduleuses (CSRF).</p>
     </div>
   </section>

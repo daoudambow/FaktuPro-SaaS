@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Nouvelle entreprise{% endblock %}
+{% block page_title %}Nouvelle entreprise{% endblock %}
+{% block page_subtitle %}Créez un nouvel espace de travail isolé avec sa propre devise de base et son essai gratuit de 14 jours.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('companies.index') }}">{{ icon('arrow-left', 17) }} Mes entreprises</a>
+{% endblock %}
+
+{% block content %}
+<form method="post" action="{{ url_for('companies.onboarding') }}" class="form-card" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations de l'entreprise</h2>
+        <p class="card-sub">Vous pourrez compléter les coordonnées, le logo et les mentions légales dans les paramètres.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field field-full">
+        <label for="name">Nom de l'entreprise <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('name') }}" type="text" id="name" name="name" value="{{ data.name }}" maxlength="120" placeholder="Ex. Sahel Conseil SARL" required autofocus>
+        {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="legal_form">Forme juridique</label>
+        <input class="input" type="text" id="legal_form" name="legal_form" value="{{ data.legal_form }}" maxlength="60" placeholder="SARL, SA, EI, GIE…">
+      </div>
+      <div class="field">
+        <label for="country">Pays</label>
+        <input class="input" type="text" id="country" name="country" value="{{ data.country }}" maxlength="80" placeholder="Sénégal, Nigeria, Maroc…">
+      </div>
+      <div class="field field-full">
+        <label for="base_currency">Devise de base <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('base_currency') }}" id="base_currency" name="base_currency">
+          {% for code, info in currencies.items() %}
+          <option value="{{ code }}" {{ 'selected' if data.base_currency == code }}>{{ code }} — {{ info.name }} ({{ info.symbol }})</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('base_currency') %}
+        <p class="field-error">{{ errors.get('base_currency') }}</p>
+        {% else %}
+        <p class="hint">Le tableau de bord et les rapports consolident les montants dans cette devise. Vous pourrez activer d'autres devises de facturation avec leur taux de change dans les paramètres.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="form-actions form-actions-sticky">
+    <a class="btn btn-ghost" href="{{ url_for('companies.index') }}">Annuler</a>
+    <button type="submit" class="btn btn-primary">{{ icon('building', 17) }} Créer l'entreprise</button>
+  </div>
+</form>
+{% endblock %}

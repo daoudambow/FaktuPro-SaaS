@@ -82,9 +82,9 @@
     </div>
     <div class="invoice-total-hero">
       <span>Total TTC</span>
-      <strong>{{ invoice.total|fcfa }}</strong>
+      <strong>{{ invoice.total|money(invoice.currency_code) }}</strong>
       {% if overdue %}<span class="badge badge-cancelled">Échéance dépassée</span>{% endif %}
-      {% if invoice.status in ('sent', 'partial') and remaining > 0 %}<span class="muted small">Reste à payer : {{ remaining|fcfa }}</span>{% endif %}
+      {% if invoice.status in ('sent', 'partial') and remaining > 0 %}<span class="muted small">Reste à payer : {{ remaining|money(invoice.currency_code) }}</span>{% endif %}
     </div>
   </div>
 
@@ -103,6 +103,7 @@
     <dl class="invoice-facts">
       <div><dt>Date de facture</dt><dd>{{ invoice.issue_date|datefr }}</dd></div>
       <div><dt>Date d'échéance</dt><dd>{{ invoice.due_date|datefr }}</dd></div>
+      <div><dt>Devise</dt><dd>{{ invoice.currency_code }}{% if invoice.currency_code != g.company.base_currency %} · 1 {{ invoice.currency_code }} = {{ invoice.exchange_rate }} {{ g.company.base_currency }}{% endif %}</dd></div>
       <div><dt>Créée par</dt><dd>{{ invoice.creator_name or '—' }}</dd></div>
       {% if invoice.sent_at %}<div><dt>Envoyée le</dt><dd>{{ invoice.sent_at|datetimefr }}</dd></div>{% endif %}
       {% if invoice.cancelled_at %}<div><dt>Annulée le</dt><dd>{{ invoice.cancelled_at|datetimefr }}</dd></div>{% endif %}
@@ -140,8 +141,8 @@
           <tr>
             <td>{{ item.description }}</td>
             <td class="num">{{ item.quantity }}</td>
-            <td class="num nowrap">{{ item.unit_price|fcfa }}</td>
-            <td class="num nowrap strong">{{ item.line_total|fcfa }}</td>
+            <td class="num nowrap">{{ item.unit_price|money(invoice.currency_code) }}</td>
+            <td class="num nowrap strong">{{ item.line_total|money(invoice.currency_code) }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -153,12 +154,12 @@
     <section class="card summary-card">
       <h2>Montants</h2>
       <dl class="summary-list">
-        <div><dt>Sous-total</dt><dd>{{ invoice.subtotal|fcfa }}</dd></div>
-        {% if invoice.discount %}<div><dt>Remise</dt><dd>- {{ invoice.discount|fcfa }}</dd></div>{% endif %}
-        <div><dt>TVA ({{ invoice.tax_rate }} %)</dt><dd>{{ invoice.tax_amount|fcfa }}</dd></div>
-        <div class="summary-total"><dt>Total TTC</dt><dd>{{ invoice.total|fcfa }}</dd></div>
-        <div><dt>Déjà payé</dt><dd>{{ invoice.amount_paid|fcfa }}</dd></div>
-        <div class="summary-due"><dt>Reste à payer</dt><dd>{{ remaining|fcfa }}</dd></div>
+        <div><dt>Sous-total</dt><dd>{{ invoice.subtotal|money(invoice.currency_code) }}</dd></div>
+        {% if invoice.discount %}<div><dt>Remise</dt><dd>- {{ invoice.discount|money(invoice.currency_code) }}</dd></div>{% endif %}
+        <div><dt>TVA ({{ invoice.tax_rate }} %)</dt><dd>{{ invoice.tax_amount|money(invoice.currency_code) }}</dd></div>
+        <div class="summary-total"><dt>Total TTC</dt><dd>{{ invoice.total|money(invoice.currency_code) }}</dd></div>
+        <div><dt>Déjà payé</dt><dd>{{ invoice.amount_paid|money(invoice.currency_code) }}</dd></div>
+        <div class="summary-due"><dt>Reste à payer</dt><dd>{{ remaining|money(invoice.currency_code) }}</dd></div>
       </dl>
     </section>
   </div>
@@ -190,13 +191,13 @@
           {% for p in payments %}
           <tr>
             <td class="nowrap">{{ p.paid_at|datefr }}</td>
-            <td class="num nowrap strong">{{ p.amount|fcfa }}</td>
+            <td class="num nowrap strong">{{ p.amount|money(invoice.currency_code) }}</td>
             <td>{{ p.method }}</td>
             <td>{{ p.reference or '—' }}</td>
             <td>{{ p.creator_name or '—' }}</td>
             {% if g.user.role == 'admin' %}
             <td class="actions-col">
-              <form method="post" action="{{ url_for('payments.delete_payment', payment_id=p.id) }}" data-confirm="Supprimer ce paiement de {{ p.amount|fcfa }} ? Le statut de la facture sera recalculé.">
+              <form method="post" action="{{ url_for('payments.delete_payment', payment_id=p.id) }}" data-confirm="Supprimer ce paiement de {{ p.amount|money(invoice.currency_code) }} ? Le statut de la facture sera recalculé.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer le paiement">{{ icon('trash', 15) }} Supprimer</button>
               </form>
@@ -219,15 +220,15 @@
     <div class="card-head">
       <div>
         <h2>Enregistrer un paiement</h2>
-        <p class="card-sub">Reste à payer : <strong>{{ remaining|fcfa }}</strong></p>
+        <p class="card-sub">Reste à payer : <strong>{{ remaining|money(invoice.currency_code) }}</strong></p>
       </div>
     </div>
     <form method="post" action="{{ url_for('invoices.add_payment', invoice_id=invoice.id) }}" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="form-grid">
         <div class="field">
-          <label for="amount">Montant (FCFA) <span class="req">*</span></label>
-          <input class="input" type="number" id="amount" name="amount" min="1" max="{{ remaining }}" step="1" inputmode="numeric" value="{{ remaining }}" required>
+          <label for="amount">Montant ({{ invoice.currency_code }}) <span class="req">*</span></label>
+          <input class="input" type="number" id="amount" name="amount" min="{{ '1' if currency_decimals == 0 else '0.' ~ ('0' * (currency_decimals - 1)) ~ '1' }}" max="{{ remaining|amount_input(invoice.currency_code) }}" step="{{ '1' if currency_decimals == 0 else '0.' ~ ('0' * (currency_decimals - 1)) ~ '1' }}" inputmode="{{ 'numeric' if currency_decimals == 0 else 'decimal' }}" value="{{ remaining|amount_input(invoice.currency_code) }}" required>
         </div>
         <div class="field">
           <label for="method">Mode de paiement</label>

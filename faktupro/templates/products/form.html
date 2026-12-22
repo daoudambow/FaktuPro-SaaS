@@ -49,18 +49,18 @@
     <div class="card-head">
       <div>
         <h2>Tarification &amp; stock</h2>
-        <p class="card-sub">Les montants sont exprimés en FCFA (nombres entiers).</p>
+        <p class="card-sub">Les montants sont exprimés dans la devise de base ({{ currency_code }}).</p>
       </div>
     </div>
     <div class="form-grid">
       <div class="field">
-        <label for="price">Prix de vente (FCFA) <span class="req">*</span></label>
-        <input class="input {{ 'input-error' if errors.get('price') }}" type="number" id="price" name="price" value="{{ data.price }}" min="0" step="1" inputmode="numeric" placeholder="0" required>
+        <label for="price">Prix de vente ({{ currency_code }}) <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('price') }}" type="number" id="price" name="price" value="{{ data.price }}" min="0" step="{{ currency_code|step }}" inputmode="{{ currency_code|inputmode }}" placeholder="0" required>
         {% if errors.get('price') %}<p class="field-error">{{ errors.get('price') }}</p>{% endif %}
       </div>
       <div class="field">
-        <label for="cost">Coût d'achat (FCFA)</label>
-        <input class="input {{ 'input-error' if errors.get('cost') }}" type="number" id="cost" name="cost" value="{{ data.cost }}" min="0" step="1" inputmode="numeric" placeholder="0">
+        <label for="cost">Coût d'achat ({{ currency_code }})</label>
+        <input class="input {{ 'input-error' if errors.get('cost') }}" type="number" id="cost" name="cost" value="{{ data.cost }}" min="0" step="{{ currency_code|step }}" inputmode="{{ currency_code|inputmode }}" placeholder="0">
         {% if errors.get('cost') %}<p class="field-error">{{ errors.get('cost') }}</p>{% else %}<p class="hint">Utilisé pour estimer votre marge.</p>{% endif %}
       </div>
       <div class="field">

@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Facturation SaaS pour l'Afrique{% endblock %}
+{% block body_class %}landing-body{% endblock %}
+
+{% block public_content %}
+<header class="landing-header">
+  <a href="{{ url_for('main.index') }}" class="brand brand-dark">
+    <span class="brand-mark">{{ icon('wallet', 22) }}</span>
+    <span class="brand-text">Faktu<span>Pro</span></span>
+  </a>
+  <nav class="landing-nav" aria-label="Navigation publique">
+    <a class="link" href="#fonctionnalites">Fonctionnalités</a>
+    <a class="link" href="#formules">Formules</a>
+    <a class="link" href="#devises">Multidevises</a>
+    <a class="btn btn-ghost" href="{{ url_for('auth.login') }}">Connexion</a>
+    <a class="btn btn-primary" href="{{ url_for('auth.register') }}">Essai gratuit 14 jours</a>
+  </nav>
+</header>
+
+<section class="landing-hero">
+  <div class="landing-hero-copy">
+    <span class="eyebrow">SaaS de facturation multi-entreprises</span>
+    <h1>Facturez, encaissez et pilotez votre activité partout en Afrique.</h1>
+    <p>FaktuPro réunit clients, catalogue, factures, paiements, stock et rapports dans un espace sécurisé. Gérez plusieurs entreprises, plusieurs devises et toute votre équipe depuis un seul compte.</p>
+    <div class="landing-hero-actions">
+      <a class="btn btn-primary btn-lg" href="{{ url_for('auth.register') }}">{{ icon('shield', 18) }} Démarrer mon essai gratuit</a>
+      <a class="btn btn-secondary btn-lg" href="{{ url_for('auth.login') }}">J'ai déjà un compte</a>
+    </div>
+    <ul class="landing-points">
+      <li>{{ icon('check-circle', 17) }} Essai Professional complet 14 jours, sans carte bancaire</li>
+      <li>{{ icon('check-circle', 17) }} Isolation stricte des données par entreprise</li>
+      <li>{{ icon('check-circle', 17) }} Factures conformes, montants en lettres et exports CSV</li>
+    </ul>
+  </div>
+  <div class="landing-hero-card">
+    <div class="landing-preview-head">
+      <span>Tableau de bord</span>
+      <span class="badge badge-paid">Essai actif</span>
+    </div>
+    <div class="landing-preview-grid">
+      <div><small>Chiffre d'affaires</small><strong>4 250 000 FCFA</strong></div>
+      <div><small>Encaissé</small><strong>3 180 000 FCFA</strong></div>
+      <div><small>Factures en attente</small><strong>2</strong></div>
+      <div><small>Devises actives</small><strong>XOF · EUR · USD</strong></div>
+    </div>
+    <div class="landing-preview-lines">
+      <span></span><span></span><span></span><span></span>
+    </div>
+  </div>
+</section>
+
+<section class="landing-section" id="fonctionnalites">
+  <div class="landing-section-head">
+    <span class="eyebrow">Tout votre pilotage</span>
+    <h2>Une plateforme pensée pour les entreprises africaines</h2>
+    <p>De l'indépendant à la PME multi-sites, chaque entreprise travaille dans son espace dédié avec ses propres paramètres, sa devise et son équipe.</p>
+  </div>
+  <div class="landing-features">
+    <article class="landing-feature">
+      <span class="landing-feature-icon">{{ icon('invoice', 22) }}</span>
+      <h3>Facturation complète</h3>
+      <p>Brouillons, validation, TVA, remises, numérotation automatique, impression PDF et montant en lettres dans la devise de la facture.</p>
+    </article>
+    <article class="landing-feature">
+      <span class="landing-feature-icon">{{ icon('payment', 22) }}</span>
+      <h3>Paiements &amp; recouvrement</h3>
+      <p>Encaissements partiels ou totaux, modes de paiement locaux, reste à payer et relances visibles sur le tableau de bord.</p>
+    </article>
+    <article class="landing-feature">
+      <span class="landing-feature-icon">{{ icon('products', 22) }}</span>
+      <h3>Stock synchronisé</h3>
+      <p>Le stock est décompté à la validation d'une facture et restauré en cas d'annulation, avec alertes de seuil bas.</p>
+    </article>
+    <article class="landing-feature">
+      <span class="landing-feature-icon">{{ icon('building', 22) }}</span>
+      <h3>Multi-entreprises</h3>
+      <p>Créez plusieurs entreprises, invitez des collaborateurs et basculez d'un espace à l'autre en un clic.</p>
+    </article>
+    <article class="landing-feature">
+      <span class="landing-feature-icon">{{ icon('reports', 22) }}</span>
+      <h3>Rapports &amp; exports</h3>
+      <p>Chiffre d'affaires mensuel, top clients, top produits, encaissements par moyen de paiement et exports CSV.</p>
+    </article>
+    <article class="landing-feature">
+      <span class="landing-feature-icon">{{ icon('shield', 22) }}</span>
+      <h3>Sécurité &amp; rôles</h3>
+      <p>Mots de passe chiffrés, sessions invalidables, protection CSRF, rôles administrateur et agent par entreprise.</p>
+    </article>
+  </div>
+</section>
+
+<section class="landing-section landing-section-alt" id="devises">
+  <div class="landing-devises">
+    <div>
+      <span class="eyebrow">Afrique entière</span>
+      <h2>Une devise de base, des factures dans toute l'Afrique.</h2>
+      <p>Choisissez votre devise de référence (XOF, XAF, NGN, GHS, KES, MAD, ZAR, EUR, USD…) puis activez les devises de facturation avec leur taux de change. Le tableau de bord et les rapports consolident automatiquement les montants dans votre devise de base.</p>
+      <ul class="landing-points">
+        <li>{{ icon('check-circle', 17) }} Plus de 35 devises africaines et internationales</li>
+        <li>{{ icon('check-circle', 17) }} Taux de change configurables par entreprise</li>
+        <li>{{ icon('check-circle', 17) }} Montants en lettres adaptés à chaque devise</li>
+      </ul>
+    </div>
+    <div class="landing-currencies" aria-label="Exemples de devises">
+      <span>XOF</span><span>XAF</span><span>NGN</span><span>GHS</span><span>KES</span><span>MAD</span>
+      <span>ZAR</span><span>CDF</span><span>GNF</span><span>RWF</span><span>EUR</span><span>USD</span>
+    </div>
+  </div>
+</section>
+
+<section class="landing-section" id="formules">
+  <div class="landing-section-head">
+    <span class="eyebrow">Des formules simples</span>
+    <h2>Choisissez la formule adaptée à votre croissance</h2>
+    <p>14 jours d'essai Professional offerts. Changez de formule à tout moment, paiement mobile money, carte ou virement selon votre pays.</p>
+  </div>
+  <div class="plans-grid">
+    {% for plan in plans %}
+    <article class="plan-card {{ 'plan-card-featured' if plan.code == 'professional' }}">
+      {% if plan.code == 'professional' %}<span class="plan-ribbon">Le plus choisi</span>{% endif %}
+      <h3>{{ plan.name }}</h3>
+      <p class="plan-desc">{{ plan.description }}</p>
+      <p class="plan-price">{{ plan.price_monthly|money('XOF') }}<span>/ mois</span></p>
+      <p class="plan-yearly">ou {{ plan.price_yearly|money('XOF') }} / an</p>
+      <ul class="plan-features">
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_users %}Jusqu'à {{ plan.max_users }} utilisateurs{% else %}Utilisateurs illimités{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_clients %}Jusqu'à {{ plan.max_clients }} clients{% else %}Clients illimités{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_invoices_month %}Jusqu'à {{ plan.max_invoices_month }} factures / mois{% else %}Factures illimitées{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.multi_currency %}Factures multidevises{% else %}Devise unique{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.exports %}Exports CSV{% else %}Sans exports CSV{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.advanced_reports %}Rapports avancés{% else %}Rapports essentiels{% endif %}</li>
+      </ul>
+      <a class="btn {{ 'btn-primary' if plan.code == 'professional' else 'btn-secondary' }} btn-block" href="{{ url_for('auth.register') }}">Commencer avec {{ plan.name }}</a>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<footer class="landing-footer">
+  <div>
+    <strong>FaktuPro</strong>
+    <span>Facturation, clients et stock — conçu pour l'Afrique.</span>
+  </div>
+  <div class="landing-footer-links">
+    <a class="link" href="{{ url_for('auth.login') }}">Connexion</a>
+    <a class="link" href="{{ url_for('auth.register') }}">Inscription</a>
+  </div>
+</footer>
+{% endblock %}

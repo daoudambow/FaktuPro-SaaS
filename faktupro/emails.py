@@ -1,0 +1,73 @@
+"""Envoi d'e-mails transactionnels (SMTP) avec journal local de secours."""
+from __future__ import annotations
+
+import os
+import smtplib
+from email.message import EmailMessage
+
+from flask import current_app, has_request_context, request, url_for
+
+from .db import get_db
+
+
+def app_base_url() -> str:
+    configured = (os.environ.get("APP_URL") or "").strip().rstrip("/")
+    if configured:
+        return configured
+    if has_request_context():
+        return request.url_root.rstrip("/")
+    return "http://localhost:5000"
+
+
+def send_email(to_email: str, subject: str, body: str) -> bool:
+    to_email = str(to_email or "").strip()
+    if not to_email:
+        return False
+    db = get_db()
+    try:
+        db.execute(
+            "INSERT INTO email_outbox (to_email, subject, body) VALUES (?, ?, ?)",
+            (to_email, subject[:200], body),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+    host = (os.environ.get("SMTP_HOST") or "").strip()
+    if not host:
+        current_app.logger.info("E-mail non envoyé (SMTP non configuré) à %s : %s", to_email, subject)
+        return False
+    try:
+        port = int(os.environ.get("SMTP_PORT") or "587")
+    except ValueError:
+        port = 587
+    username = (os.environ.get("SMTP_USER") or "").strip()
+    password = os.environ.get("SMTP_PASSWORD") or ""
+    sender = (os.environ.get("MAIL_FROM") or username or "no-reply@faktupro.africa").strip()
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg.set_content(body)
+    try:
+        if os.environ.get("SMTP_SSL") == "1":
+            with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+                if username:
+                    server.login(username, password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                if os.environ.get("SMTP_STARTTLS", "1") != "0":
+                    server.starttls()
+                if username:
+                    server.login(username, password)
+                server.send_message(msg)
+        return True
+    except Exception:
+        current_app.logger.exception("Échec d'envoi d'e-mail à %s", to_email)
+        return False
+
+
+def absolute_url(endpoint: str, **values) -> str:
+    if has_request_context():
+        return request.url_root.rstrip("/") + url_for(endpoint, **values)
+    return app_base_url() + url_for(endpoint, **values)

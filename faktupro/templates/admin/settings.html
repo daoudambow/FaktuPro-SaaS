@@ -119,10 +119,23 @@
     <div class="card-head">
       <div>
         <h2>Facturation</h2>
-        <p class="card-sub">Numérotation, TVA, délais et mentions par défaut. Devise : FCFA.</p>
+        <p class="card-sub">Numérotation, devise de base, TVA, délais et mentions par défaut.</p>
       </div>
     </div>
     <div class="form-grid">
+      <div class="field">
+        <label for="base_currency">Devise de base <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('base_currency') }}" id="base_currency" name="base_currency">
+          {% for code, info in currencies.items() %}
+          <option value="{{ code }}" {{ 'selected' if base_currency == code }}>{{ code }} — {{ info.name }} ({{ info.symbol }})</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('base_currency') %}
+        <p class="field-error">{{ errors.get('base_currency') }}</p>
+        {% else %}
+        <p class="hint">Utilisée pour le tableau de bord, les rapports et les statistiques. La changer réinitialise les taux de change des autres devises.</p>
+        {% endif %}
+      </div>
       <div class="field">
         <label for="invoice_prefix">Préfixe des numéros de facture <span class="req">*</span></label>
         <input class="input {{ 'input-error' if errors.get('invoice_prefix') }}" type="text" id="invoice_prefix" name="invoice_prefix" value="{{ data.invoice_prefix }}" maxlength="10" required>
@@ -185,4 +198,93 @@
     <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Enregistrer les paramètres</button>
   </div>
 </form>
+
+<section class="card" id="devises">
+  <div class="card-head">
+    <div>
+      <h2>Devises de facturation</h2>
+      <p class="card-sub">Activez les devises autorisées sur vos factures et définissez leur taux de change vers la devise de base ({{ base_currency }}).</p>
+    </div>
+  </div>
+
+  {% set existing_codes = company_currencies|map(attribute='code')|list %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Devise</th>
+          <th>Nom</th>
+          <th class="num">Décimales</th>
+          <th class="num">Taux vers {{ base_currency }}</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for cur in company_currencies %}
+        <tr>
+          <td class="strong nowrap">{{ cur.code }} {% if cur.code == base_currency %}<span class="badge badge-paid">Base</span>{% endif %}</td>
+          <td>{{ cur.name }} <span class="muted small">({{ cur.symbol }})</span></td>
+          <td class="num">{{ cur.decimals }}</td>
+          <td class="num">
+            {% if cur.code == base_currency %}
+            <span class="strong">1</span>
+            {% else %}
+            <form method="post" action="{{ url_for('admin.currency_save') }}" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="currency_code" value="{{ cur.code }}">
+              <input class="input input-sm rate-input" type="number" name="rate_to_base" value="{{ cur.rate_to_base }}" min="0.000001" max="1000000000" step="0.000001" inputmode="decimal" aria-label="Taux de {{ cur.code }} vers {{ base_currency }}">
+              <button type="submit" class="btn btn-secondary btn-sm">Mettre à jour</button>
+            </form>
+            {% endif %}
+          </td>
+          <td class="actions-col">
+            {% if cur.code != base_currency %}
+            <form method="post" action="{{ url_for('admin.currency_delete', code=cur.code) }}" data-confirm="Retirer la devise {{ cur.code }} des devises autorisées ?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-danger-ghost btn-sm">{{ icon('trash', 15) }} Retirer</button>
+            </form>
+            {% else %}
+            <span class="muted small">Toujours active</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="hint card-hint">1 unité de la devise étrangère = taux unités de {{ base_currency }}. Exemple : si 1 EUR = 655,957 XOF, saisissez 655.957.</p>
+
+  {% set available = [] %}
+  {% for code, info in currencies.items() %}
+    {% if code not in existing_codes %}
+      {% set _ = available.append(code) %}
+    {% endif %}
+  {% endfor %}
+  {% if available %}
+  <form method="post" action="{{ url_for('admin.currency_save') }}" class="currency-add-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid form-grid-3">
+      <div class="field">
+        <label for="new_currency_code">Ajouter une devise</label>
+        <select class="input select" id="new_currency_code" name="currency_code" required>
+          {% for code, info in currencies.items() %}
+          {% if code not in existing_codes %}
+          <option value="{{ code }}">{{ code }} — {{ info.name }} ({{ info.symbol }})</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="new_currency_rate">Taux vers {{ base_currency }}</label>
+        <input class="input" type="number" id="new_currency_rate" name="rate_to_base" min="0.000001" max="1000000000" step="0.000001" inputmode="decimal" placeholder="Ex. 655.957" required>
+      </div>
+      <div class="field field-align-end">
+        <button type="submit" class="btn btn-primary">{{ icon('plus', 16) }} Ajouter la devise</button>
+      </div>
+    </div>
+  </form>
+  {% else %}
+  <p class="hint card-hint">Toutes les devises disponibles sont déjà activées pour cette entreprise.</p>
+  {% endif %}
+</section>
 {% endblock %}

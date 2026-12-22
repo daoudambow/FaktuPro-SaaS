@@ -1,27 +1,38 @@
-"""Gestion du catalogue produits et services."""
+"""Gestion du catalogue produits et services (isolée par entreprise)."""
 from __future__ import annotations
 
 import math
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 
+from .billing import quota_problem
+from .currency import amount_input_value
 from .db import get_db
 from .decorators import login_required
-from .utils import clean_line, clean_text, get_settings, log_activity, parse_amount, parse_int
+from .utils import (
+    active_currency_code,
+    active_currency_decimals,
+    clean_line,
+    clean_text,
+    get_settings,
+    log_activity,
+    parse_amount,
+    parse_int,
+)
 
 bp = Blueprint("products", __name__, url_prefix="/produits")
 
 PER_PAGE = 12
 STOCK_FILTERS = {
     "all": "",
-    "low": "WHERE p.is_service = 0 AND p.is_active = 1 AND p.stock <= p.stock_alert",
-    "out": "WHERE p.is_service = 0 AND p.is_active = 1 AND p.stock = 0",
-    "services": "WHERE p.is_service = 1 AND p.is_active = 1",
-    "inactive": "WHERE p.is_active = 0",
+    "low": "p.is_service = 0 AND p.is_active = 1 AND p.stock <= p.stock_alert",
+    "out": "p.is_service = 0 AND p.is_active = 1 AND p.stock = 0",
+    "services": "p.is_service = 1 AND p.is_active = 1",
+    "inactive": "p.is_active = 0",
 }
 
 
-def _product_form_data(form) -> tuple[dict, dict]:
+def _product_form_data(form, decimals: int) -> tuple[dict, dict]:
     data = {
         "sku": clean_line(form.get("sku"), 40).upper(),
         "name": clean_line(form.get("name"), 160),
@@ -40,17 +51,17 @@ def _product_form_data(form) -> tuple[dict, dict]:
     if not data["name"]:
         errors["name"] = "Le nom du produit ou service est obligatoire."
 
-    price = parse_amount(data["price"])
+    price = parse_amount(data["price"], decimals)
     if data["price"] == "":
         errors["price"] = "Le prix de vente est obligatoire."
     elif price is None:
-        errors["price"] = "Prix invalide (nombre entier positif en FCFA)."
+        errors["price"] = "Prix invalide (montant positif dans la devise de l'entreprise)."
 
     cost = 0
     if data["cost"] != "":
-        parsed_cost = parse_amount(data["cost"])
+        parsed_cost = parse_amount(data["cost"], decimals)
         if parsed_cost is None:
-            errors["cost"] = "Coût d'achat invalide (nombre entier positif en FCFA)."
+            errors["cost"] = "Coût d'achat invalide (montant positif dans la devise de l'entreprise)."
         else:
             cost = parsed_cost
 
@@ -81,22 +92,23 @@ def _product_form_data(form) -> tuple[dict, dict]:
 @login_required
 def index():
     db = get_db()
+    cid = g.company["id"]
     q = clean_line(request.args.get("q"), 80)
     stock_filter = request.args.get("stock", "all")
     if stock_filter not in STOCK_FILTERS:
         stock_filter = "all"
     page = parse_int(request.args.get("page"), 1, 100000) or 1
 
-    clauses = []
-    params: list = []
+    clauses = ["p.company_id = ?"]
+    params: list = [cid]
     where_stock = STOCK_FILTERS[stock_filter]
     if where_stock:
-        clauses.append(where_stock[6:])  # retire "WHERE "
+        clauses.append(f"({where_stock})")
     if q:
         clauses.append("(p.name LIKE ? OR p.sku LIKE ? OR p.category LIKE ? OR p.description LIKE ?)")
         like = f"%{q}%"
         params.extend([like, like, like, like])
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    where = "WHERE " + " AND ".join(clauses)
 
     total = db.execute(f"SELECT COUNT(*) FROM products p {where}", params).fetchone()[0]
     pages = max(1, math.ceil(total / PER_PAGE))
@@ -120,6 +132,8 @@ def index():
 @login_required
 def create():
     db = get_db()
+    cid = g.company["id"]
+    decimals = active_currency_decimals()
     settings = get_settings(db)
     default_alert = parse_int(settings.get("default_stock_alert"), 0, 1_000_000)
     if default_alert is None:
@@ -131,20 +145,26 @@ def create():
     }
     errors = {}
     if request.method == "POST":
-        data, errors = _product_form_data(request.form)
+        data, errors = _product_form_data(request.form, decimals)
         if data["sku"]:
-            dup = db.execute("SELECT id FROM products WHERE LOWER(sku) = LOWER(?)", (data["sku"],)).fetchone()
+            dup = db.execute(
+                "SELECT id FROM products WHERE company_id = ? AND LOWER(sku) = LOWER(?)", (cid, data["sku"])
+            ).fetchone()
             if dup:
                 errors["sku"] = "Ce code / SKU existe déjà."
         if not errors:
+            problem = quota_problem(db, cid, "products", 1)
+            if problem:
+                flash(problem, "error")
+                return redirect(url_for("products.index"))
             cur = db.execute(
                 """
-                INSERT INTO products (sku, name, description, category, unit, price, cost, stock,
+                INSERT INTO products (company_id, sku, name, description, category, unit, price, cost, stock,
                                       stock_alert, is_service, is_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
+                    cid, data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
                     data["_price"], data["_cost"], data["_stock"], data["_stock_alert"],
                     data["is_service"], data["is_active"],
                 ),
@@ -153,14 +173,22 @@ def create():
             db.commit()
             flash(f"Produit « {data['name']} » ajouté au catalogue.", "success")
             return redirect(url_for("products.index"))
-    return render_template("products/form.html", data=data, errors=errors, product=None)
+    return render_template(
+        "products/form.html", data=data, errors=errors, product=None,
+        currency_code=active_currency_code(),
+    )
 
 
 @bp.route("/<int:product_id>/modifier", methods=["GET", "POST"])
 @login_required
 def edit(product_id: int):
     db = get_db()
-    product = db.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    cid = g.company["id"]
+    base_code = active_currency_code()
+    decimals = active_currency_decimals()
+    product = db.execute(
+        "SELECT * FROM products WHERE id = ? AND company_id = ?", (product_id, cid)
+    ).fetchone()
     if not product:
         abort(404)
     data = {
@@ -169,8 +197,8 @@ def edit(product_id: int):
         "description": product["description"],
         "category": product["category"],
         "unit": product["unit"],
-        "price": str(product["price"]),
-        "cost": str(product["cost"]),
+        "price": amount_input_value(product["price"], base_code),
+        "cost": amount_input_value(product["cost"], base_code),
         "stock": str(product["stock"]),
         "stock_alert": str(product["stock_alert"]),
         "is_service": product["is_service"],
@@ -178,10 +206,11 @@ def edit(product_id: int):
     }
     errors = {}
     if request.method == "POST":
-        data, errors = _product_form_data(request.form)
+        data, errors = _product_form_data(request.form, decimals)
         if data["sku"]:
             dup = db.execute(
-                "SELECT id FROM products WHERE LOWER(sku) = LOWER(?) AND id != ?", (data["sku"], product_id)
+                "SELECT id FROM products WHERE company_id = ? AND LOWER(sku) = LOWER(?) AND id != ?",
+                (cid, data["sku"], product_id),
             ).fetchone()
             if dup:
                 errors["sku"] = "Ce code / SKU existe déjà."
@@ -191,30 +220,36 @@ def edit(product_id: int):
                 UPDATE products SET sku = ?, name = ?, description = ?, category = ?, unit = ?,
                     price = ?, cost = ?, stock = ?, stock_alert = ?, is_service = ?, is_active = ?,
                     updated_at = datetime('now')
-                WHERE id = ?
+                WHERE id = ? AND company_id = ?
                 """,
                 (
                     data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
                     data["_price"], data["_cost"], data["_stock"], data["_stock_alert"],
-                    data["is_service"], data["is_active"], product_id,
+                    data["is_service"], data["is_active"], product_id, cid,
                 ),
             )
             log_activity(db, "modification", "produit", product_id, f"Produit {data['name']}")
             db.commit()
             flash("Produit mis à jour.", "success")
             return redirect(url_for("products.index"))
-    return render_template("products/form.html", data=data, errors=errors, product=product)
+    return render_template(
+        "products/form.html", data=data, errors=errors, product=product,
+        currency_code=base_code,
+    )
 
 
 @bp.post("/<int:product_id>/supprimer")
 @login_required
 def delete(product_id: int):
     db = get_db()
-    product = db.execute("SELECT id, name FROM products WHERE id = ?", (product_id,)).fetchone()
+    cid = g.company["id"]
+    product = db.execute(
+        "SELECT id, name FROM products WHERE id = ? AND company_id = ?", (product_id, cid)
+    ).fetchone()
     if not product:
         abort(404)
     used = db.execute(
-        "SELECT COUNT(*) FROM invoice_items WHERE product_id = ?", (product_id,)
+        "SELECT COUNT(*) FROM invoice_items WHERE company_id = ? AND product_id = ?", (cid, product_id)
     ).fetchone()[0]
     if used:
         flash(
@@ -222,7 +257,7 @@ def delete(product_id: int):
             "error",
         )
         return redirect(url_for("products.index"))
-    db.execute("DELETE FROM products WHERE id = ?", (product_id,))
+    db.execute("DELETE FROM products WHERE id = ? AND company_id = ?", (product_id, cid))
     log_activity(db, "suppression", "produit", product_id, f"Produit {product['name']}")
     db.commit()
     flash(f"Produit « {product['name']} » supprimé.", "success")

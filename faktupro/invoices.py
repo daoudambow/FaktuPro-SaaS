@@ -1,4 +1,4 @@
-"""Factures, lignes de facture et paiements."""
+"""Factures, lignes de facture et paiements (isolés par entreprise, multidevises)."""
 from __future__ import annotations
 
 import math
@@ -7,13 +7,25 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 
+from .billing import quota_problem
+from .currency import (
+    CURRENCIES,
+    amount_input_value,
+    amount_to_words_currency,
+    base_amount_sql,
+    convert_from_base_minor,
+    currency_decimals,
+    currency_info,
+    format_money,
+)
 from .db import get_db
 from .decorators import admin_required, login_required
 from .utils import (
     PAYMENT_METHODS,
     STATUS_LABELS,
+    active_currency_code,
+    active_currency_decimals,
     add_days,
-    amount_to_words_fr,
     clean_line,
     clean_text,
     get_settings,
@@ -39,7 +51,7 @@ def _safe_prefix(raw: str) -> str:
 
 
 def _compute_totals(items: list[dict], discount: int, tax_rate: float) -> dict:
-    subtotal = sum(int(item["quantity"]) * int(item["unit_price"]) for item in items)
+    subtotal = sum(int(item["quantity"]) * int(item["unit_price_minor"]) for item in items)
     discount = max(0, min(int(discount), subtotal))
     taxable = subtotal - discount
     tax_amount = int(
@@ -54,11 +66,11 @@ def _compute_totals(items: list[dict], discount: int, tax_rate: float) -> dict:
     }
 
 
-def _next_invoice_number(db, prefix: str, year: str) -> str:
+def _next_invoice_number(db, cid: int, prefix: str, year: str) -> str:
     prefix = _safe_prefix(prefix)
     like = f"{prefix}-{year}-%"
     rows = db.execute(
-        "SELECT number FROM invoices WHERE number LIKE ?", (like,)
+        "SELECT number FROM invoices WHERE company_id = ? AND number LIKE ?", (cid, like)
     ).fetchall()
     highest = 0
     for row in rows:
@@ -68,10 +80,43 @@ def _next_invoice_number(db, prefix: str, year: str) -> str:
     seq = highest + 1
     while True:
         candidate = f"{prefix}-{year}-{seq:04d}"
-        exists = db.execute("SELECT 1 FROM invoices WHERE number = ?", (candidate,)).fetchone()
+        exists = db.execute(
+            "SELECT 1 FROM invoices WHERE company_id = ? AND number = ?", (cid, candidate)
+        ).fetchone()
         if not exists:
             return candidate
         seq += 1
+
+
+def _company_currencies(db, cid: int, base_code: str) -> list[dict]:
+    rows = db.execute(
+        """
+        SELECT cc.currency_code AS code, cc.rate_to_base, cu.name, cu.symbol, cu.decimals
+        FROM company_currencies cc
+        JOIN currencies cu ON cu.code = cc.currency_code
+        WHERE cc.company_id = ?
+        ORDER BY (cc.currency_code = ?) DESC, cu.name COLLATE NOCASE
+        """,
+        (cid, base_code),
+    ).fetchall()
+    result = [dict(row) for row in rows]
+    if not any(item["code"] == base_code for item in result):
+        info = currency_info(base_code)
+        result.insert(0, {
+            "code": base_code, "rate_to_base": 1.0, "name": info["name"],
+            "symbol": info["symbol"], "decimals": info["decimals"],
+        })
+    return result
+
+
+def _currency_rate(db, cid: int, code: str, base_code: str) -> float | None:
+    if code == base_code:
+        return 1.0
+    row = db.execute(
+        "SELECT rate_to_base FROM company_currencies WHERE company_id = ? AND currency_code = ?",
+        (cid, code),
+    ).fetchone()
+    return float(row["rate_to_base"]) if row else None
 
 
 def _invoice_form_defaults(db, settings, client_id: str = "") -> tuple[dict, list[dict]]:
@@ -81,6 +126,7 @@ def _invoice_form_defaults(db, settings, client_id: str = "") -> tuple[dict, lis
     except ValueError:
         terms = 30
     terms = max(0, min(terms, 365))
+    base_code = active_currency_code()
     data = {
         "client_id": client_id,
         "issue_date": today,
@@ -88,12 +134,26 @@ def _invoice_form_defaults(db, settings, client_id: str = "") -> tuple[dict, lis
         "notes": settings.get("invoice_notes", ""),
         "discount": "0",
         "tax_rate": settings.get("default_tax_rate", "18"),
+        "currency_code": base_code,
+        "_subtotal": 0,
+        "_discount_minor": 0,
+        "_tax_amount": 0,
+        "_total": 0,
+        "_exchange_rate": 1.0,
     }
-    items = [{"product_id": "", "description": "", "quantity": "1", "unit_price": ""}]
+    items = [
+        {
+            "product_id": "", "description": "", "quantity": "1",
+            "unit_price": "", "unit_price_minor": 0, "line_total": 0,
+        }
+    ]
     return data, items
 
 
 def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
+    cid = g.company["id"]
+    base_code = active_currency_code()
+    base_dec = currency_decimals(base_code)
     data = {
         "client_id": clean_line(form.get("client_id"), 20),
         "issue_date": clean_line(form.get("issue_date"), 10),
@@ -101,15 +161,37 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
         "notes": clean_text(form.get("notes"), 1000),
         "discount": clean_line(form.get("discount"), 30) or "0",
         "tax_rate": clean_line(form.get("tax_rate"), 10),
+        "currency_code": (clean_line(form.get("currency_code"), 10) or base_code).upper(),
     }
     errors: dict = {}
+
+    currency_code = data["currency_code"]
+    if currency_code not in CURRENCIES:
+        errors["currency_code"] = "Devise invalide."
+        currency_code = base_code
+        data["currency_code"] = base_code
+    decimals = currency_decimals(currency_code)
+    exchange_rate = 1.0
+    if currency_code != base_code:
+        rate = _currency_rate(db, cid, currency_code, base_code)
+        if rate is None:
+            errors["currency_code"] = "Cette devise n'est pas activée pour votre entreprise."
+            exchange_rate = 1.0
+        else:
+            exchange_rate = rate
+        problem = quota_problem(db, cid, "multi_currency")
+        if problem and "currency_code" not in errors:
+            errors["currency_code"] = problem
+    data["exchange_rate"] = exchange_rate
 
     client_id = parse_int(data["client_id"], 1)
     client = None
     if not client_id:
         errors["client_id"] = "Sélectionnez un client."
     else:
-        client = db.execute("SELECT id FROM clients WHERE id = ?", (client_id,)).fetchone()
+        client = db.execute(
+            "SELECT id FROM clients WHERE id = ? AND company_id = ?", (client_id, cid)
+        ).fetchone()
         if not client:
             errors["client_id"] = "Client introuvable."
 
@@ -142,9 +224,9 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
         else:
             tax_rate = parsed_rate
 
-    discount = parse_amount(data["discount"])
+    discount = parse_amount(data["discount"], decimals)
     if discount is None:
-        errors["discount"] = "Remise invalide (montant entier positif en FCFA)."
+        errors["discount"] = "Remise invalide (montant positif dans la devise de la facture)."
         discount = 0
 
     descriptions = form.getlist("description")
@@ -171,7 +253,8 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
             parsed_pid = parse_int(raw_product, 1)
             if parsed_pid:
                 product_row = db.execute(
-                    "SELECT id, name, price FROM products WHERE id = ?", (parsed_pid,)
+                    "SELECT id, name, price FROM products WHERE id = ? AND company_id = ?",
+                    (parsed_pid, cid),
                 ).fetchone()
                 if product_row:
                     product_id = product_row["id"]
@@ -195,7 +278,7 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
             line_errors.append(f"Ligne {index + 1} : quantité invalide (entier positif).")
             continue
 
-        unit_price = parse_amount(raw_price)
+        unit_price = parse_amount(raw_price, decimals)
         if unit_price is None:
             line_errors.append(f"Ligne {index + 1} : prix unitaire invalide.")
             continue
@@ -205,7 +288,8 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
                 "product_id": product_id,
                 "description": desc_clean,
                 "quantity": quantity,
-                "unit_price": unit_price,
+                "unit_price": clean_line(raw_price, 30),
+                "unit_price_minor": unit_price,
                 "line_total": quantity * unit_price,
             }
         )
@@ -225,7 +309,12 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
             "_issue_date": issue_date,
             "_due_date": due_date_raw,
             "_discount": discount,
+            "_discount_minor": totals["discount"],
             "_tax_rate": tax_rate,
+            "_decimals": decimals,
+            "_subtotal": totals["subtotal"],
+            "_tax_amount": totals["tax_amount"],
+            "_total": totals["total"],
             **totals,
         }
     )
@@ -233,12 +322,48 @@ def _parse_invoice_form(form, db, settings) -> tuple[dict, list[dict], dict]:
 
 
 def _render_invoice_form(db, data, items, errors, invoice=None):
-    clients = db.execute("SELECT id, name, company FROM clients ORDER BY name COLLATE NOCASE").fetchall()
-    products = db.execute(
-        "SELECT id, name, sku, unit, price, description FROM products "
-        "WHERE is_active = 1 ORDER BY name COLLATE NOCASE"
+    cid = g.company["id"]
+    base_code = active_currency_code()
+    base_dec = currency_decimals(base_code)
+    selected = str(data.get("currency_code") or base_code).upper()
+    if selected not in CURRENCIES:
+        selected = base_code
+    rate = float(data.get("_exchange_rate") or data.get("exchange_rate") or 1.0)
+    if selected == base_code:
+        rate = 1.0
+    else:
+        stored_rate = _currency_rate(db, cid, selected, base_code)
+        if stored_rate is not None and not data.get("_exchange_rate"):
+            rate = stored_rate
+
+    clients = db.execute(
+        "SELECT id, name, company FROM clients WHERE company_id = ? ORDER BY name COLLATE NOCASE", (cid,)
     ).fetchall()
+    product_rows = db.execute(
+        "SELECT id, name, sku, unit, price, description FROM products "
+        "WHERE company_id = ? AND is_active = 1 ORDER BY name COLLATE NOCASE",
+        (cid,),
+    ).fetchall()
+    products = []
+    for row in product_rows:
+        converted = convert_from_base_minor(row["price"], base_code, selected, rate)
+        products.append({
+            "id": row["id"], "name": row["name"], "sku": row["sku"], "unit": row["unit"],
+            "description": row["description"], "price_base": row["price"],
+            "price": converted, "price_display": format_money(converted, selected),
+        })
+
+    currencies = _company_currencies(db, cid, base_code)
+    if not any(item["code"] == selected for item in currencies):
+        info = currency_info(selected)
+        currencies.append({
+            "code": selected, "rate_to_base": rate, "name": info["name"],
+            "symbol": info["symbol"], "decimals": info["decimals"],
+        })
+    plan = (g.get("subscription_state") or {}).get("plan") or {}
+    multi_currency_allowed = bool(plan.get("multi_currency")) if plan else True
     settings = get_settings(db)
+    cur_info = currency_info(selected)
     return render_template(
         "invoices/form.html",
         data=data,
@@ -248,6 +373,11 @@ def _render_invoice_form(db, data, items, errors, invoice=None):
         clients=clients,
         products=products,
         settings=settings,
+        currencies=currencies,
+        cur_info=cur_info,
+        base_code=base_code,
+        base_decimals=base_dec,
+        multi_currency_allowed=multi_currency_allowed,
     )
 
 
@@ -255,14 +385,15 @@ def _render_invoice_form(db, data, items, errors, invoice=None):
 @login_required
 def index():
     db = get_db()
+    cid = g.company["id"]
     q = clean_line(request.args.get("q"), 80)
     status = request.args.get("status", "")
     if status not in STATUS_LABELS:
         status = ""
     page = parse_int(request.args.get("page"), 1, 100000) or 1
 
-    clauses = []
-    params: list = []
+    clauses = ["i.company_id = ?"]
+    params: list = [cid]
     if status:
         clauses.append("i.status = ?")
         params.append(status)
@@ -270,17 +401,19 @@ def index():
         like = f"%{q}%"
         clauses.append("(i.number LIKE ? OR c.name LIKE ? OR c.company LIKE ?)")
         params.extend([like, like, like])
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    where = "WHERE " + " AND ".join(clauses)
 
     total = db.execute(
-        f"SELECT COUNT(*) FROM invoices i JOIN clients c ON c.id = i.client_id {where}", params
+        f"SELECT COUNT(*) FROM invoices i "
+        f"JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id {where}",
+        params,
     ).fetchone()[0]
     pages = max(1, math.ceil(total / PER_PAGE))
     page = min(page, pages)
     invoices = db.execute(
         f"""
         SELECT i.*, c.name AS client_name, c.company AS client_company
-        FROM invoices i JOIN clients c ON c.id = i.client_id
+        FROM invoices i JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         {where}
         ORDER BY i.id DESC
         LIMIT ? OFFSET ?
@@ -296,6 +429,7 @@ def index():
 @login_required
 def create():
     db = get_db()
+    cid = g.company["id"]
     settings = get_settings(db)
     preset_client = request.args.get("client_id", "")
     if preset_client and not parse_int(preset_client, 1):
@@ -306,33 +440,37 @@ def create():
     if request.method == "POST":
         data, items, errors = _parse_invoice_form(request.form, db, settings)
         if not errors:
+            problem = quota_problem(db, cid, "invoices_month", 1)
+            if problem:
+                errors["quota"] = problem
+        if not errors:
             issue_year = data["_issue_date"][:4]
             with db:
-                number = _next_invoice_number(db, settings.get("invoice_prefix", "FAC"), issue_year)
+                number = _next_invoice_number(db, cid, settings.get("invoice_prefix", "FAC"), issue_year)
                 cur = db.execute(
                     """
-                    INSERT INTO invoices (number, client_id, status, issue_date, due_date, notes,
+                    INSERT INTO invoices (company_id, number, client_id, status, issue_date, due_date, notes,
                                           subtotal, discount, tax_rate, tax_amount, total,
-                                          amount_paid, created_by)
-                    VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                                          amount_paid, currency_code, exchange_rate, created_by)
+                    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                     """,
                     (
-                        number, data["_client_id"], data["_issue_date"], data["_due_date"], data["notes"],
+                        cid, number, data["_client_id"], data["_issue_date"], data["_due_date"], data["notes"],
                         data["subtotal"], data["discount"], data["_tax_rate"], data["tax_amount"],
-                        data["total"], g.user["id"],
+                        data["total"], data["currency_code"], data["exchange_rate"], g.user["id"],
                     ),
                 )
                 invoice_id = cur.lastrowid
                 for position, item in enumerate(items):
                     db.execute(
                         """
-                        INSERT INTO invoice_items (invoice_id, product_id, description, quantity,
+                        INSERT INTO invoice_items (company_id, invoice_id, product_id, description, quantity,
                                                    unit_price, line_total, position)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            invoice_id, item["product_id"], item["description"], item["quantity"],
-                            item["unit_price"], item["line_total"], position,
+                            cid, invoice_id, item["product_id"], item["description"], item["quantity"],
+                            item["unit_price_minor"], item["line_total"], position,
                         ),
                     )
                 log_activity(db, "creation", "facture", invoice_id, f"Facture {number} créée (brouillon)")
@@ -346,30 +484,32 @@ def create():
 @login_required
 def detail(invoice_id: int):
     db = get_db()
+    cid = g.company["id"]
     invoice = db.execute(
         """
         SELECT i.*, c.name AS client_name, c.company AS client_company, c.email AS client_email,
                c.phone AS client_phone, c.address AS client_address, c.city AS client_city,
                c.ninea AS client_ninea, u.name AS creator_name
         FROM invoices i
-        JOIN clients c ON c.id = i.client_id
+        JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         LEFT JOIN users u ON u.id = i.created_by
-        WHERE i.id = ?
+        WHERE i.id = ? AND i.company_id = ?
         """,
-        (invoice_id,),
+        (invoice_id, cid),
     ).fetchone()
     if not invoice:
         abort(404)
     items = db.execute(
-        "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position, id", (invoice_id,)
+        "SELECT * FROM invoice_items WHERE invoice_id = ? AND company_id = ? ORDER BY position, id",
+        (invoice_id, cid),
     ).fetchall()
     payments = db.execute(
         """
         SELECT p.*, u.name AS creator_name
         FROM payments p LEFT JOIN users u ON u.id = p.created_by
-        WHERE p.invoice_id = ? ORDER BY p.paid_at DESC, p.id DESC
+        WHERE p.invoice_id = ? AND p.company_id = ? ORDER BY p.paid_at DESC, p.id DESC
         """,
-        (invoice_id,),
+        (invoice_id, cid),
     ).fetchall()
     remaining = max(0, invoice["total"] - invoice["amount_paid"])
     return render_template(
@@ -380,6 +520,7 @@ def detail(invoice_id: int):
         remaining=remaining,
         payment_methods=PAYMENT_METHODS,
         today=today_iso(),
+        currency_decimals=currency_decimals(invoice["currency_code"]),
     )
 
 
@@ -387,7 +528,10 @@ def detail(invoice_id: int):
 @login_required
 def edit(invoice_id: int):
     db = get_db()
-    invoice = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    cid = g.company["id"]
+    invoice = db.execute(
+        "SELECT * FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+    ).fetchone()
     if not invoice:
         abort(404)
     if invoice["status"] != "draft":
@@ -396,7 +540,8 @@ def edit(invoice_id: int):
 
     settings = get_settings(db)
     rows = db.execute(
-        "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position, id", (invoice_id,)
+        "SELECT * FROM invoice_items WHERE invoice_id = ? AND company_id = ? ORDER BY position, id",
+        (invoice_id, cid),
     ).fetchall()
     if request.method == "POST":
         data, items, errors = _parse_invoice_form(request.form, db, settings)
@@ -406,51 +551,70 @@ def edit(invoice_id: int):
                     """
                     UPDATE invoices SET client_id = ?, issue_date = ?, due_date = ?, notes = ?,
                         subtotal = ?, discount = ?, tax_rate = ?, tax_amount = ?, total = ?,
-                        updated_at = datetime('now')
-                    WHERE id = ? AND status = 'draft'
+                        currency_code = ?, exchange_rate = ?, updated_at = datetime('now')
+                    WHERE id = ? AND company_id = ? AND status = 'draft'
                     """,
                     (
                         data["_client_id"], data["_issue_date"], data["_due_date"], data["notes"],
                         data["subtotal"], data["discount"], data["_tax_rate"], data["tax_amount"],
-                        data["total"], invoice_id,
+                        data["total"], data["currency_code"], data["exchange_rate"],
+                        invoice_id, cid,
                     ),
                 )
-                db.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
+                db.execute(
+                    "DELETE FROM invoice_items WHERE invoice_id = ? AND company_id = ?",
+                    (invoice_id, cid),
+                )
                 for position, item in enumerate(items):
                     db.execute(
                         """
-                        INSERT INTO invoice_items (invoice_id, product_id, description, quantity,
+                        INSERT INTO invoice_items (company_id, invoice_id, product_id, description, quantity,
                                                    unit_price, line_total, position)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            invoice_id, item["product_id"], item["description"], item["quantity"],
-                            item["unit_price"], item["line_total"], position,
+                            cid, invoice_id, item["product_id"], item["description"], item["quantity"],
+                            item["unit_price_minor"], item["line_total"], position,
                         ),
                     )
                 log_activity(db, "modification", "facture", invoice_id, f"Facture {invoice['number']} modifiée")
             flash("Facture mise à jour.", "success")
             return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     else:
+        code = invoice["currency_code"] or active_currency_code()
+        tax_rate = invoice["tax_rate"]
+        tax_text = str(tax_rate).rstrip("0").rstrip(".") if "." in str(tax_rate) else str(tax_rate)
+        if tax_text == "":
+            tax_text = "0"
         data = {
             "client_id": str(invoice["client_id"]),
             "issue_date": invoice["issue_date"],
             "due_date": invoice["due_date"],
             "notes": invoice["notes"],
-            "discount": str(invoice["discount"]),
-            "tax_rate": str(invoice["tax_rate"]).rstrip("0").rstrip(".") if "." in str(invoice["tax_rate"]) else str(invoice["tax_rate"]),
+            "discount": amount_input_value(invoice["discount"], code),
+            "tax_rate": tax_text,
+            "currency_code": code,
+            "exchange_rate": float(invoice["exchange_rate"] or 1),
+            "_exchange_rate": float(invoice["exchange_rate"] or 1),
+            "_subtotal": invoice["subtotal"],
+            "_discount_minor": invoice["discount"],
+            "_tax_amount": invoice["tax_amount"],
+            "_total": invoice["total"],
         }
-        if data["tax_rate"] == "":
-            data["tax_rate"] = "0"
         items = [
             {
                 "product_id": str(row["product_id"]) if row["product_id"] else "",
                 "description": row["description"],
                 "quantity": str(row["quantity"]),
-                "unit_price": str(row["unit_price"]),
+                "unit_price": amount_input_value(row["unit_price"], code),
+                "unit_price_minor": row["unit_price"],
+                "line_total": row["line_total"],
             }
             for row in rows
-        ] or [{"product_id": "", "description": "", "quantity": "1", "unit_price": ""}]
+        ] or [{
+            "product_id": "", "description": "", "quantity": "1",
+            "unit_price": "", "unit_price_minor": 0, "line_total": 0,
+        }]
         errors = {}
 
     return _render_invoice_form(db, data, items, errors, invoice=invoice)
@@ -460,7 +624,10 @@ def edit(invoice_id: int):
 @login_required
 def validate(invoice_id: int):
     db = get_db()
-    invoice = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    cid = g.company["id"]
+    invoice = db.execute(
+        "SELECT * FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+    ).fetchone()
     if not invoice:
         abort(404)
     if invoice["status"] != "draft":
@@ -471,16 +638,17 @@ def validate(invoice_id: int):
         """
         SELECT ii.product_id, SUM(ii.quantity) AS qty
         FROM invoice_items ii
-        WHERE ii.invoice_id = ? AND ii.product_id IS NOT NULL
+        WHERE ii.invoice_id = ? AND ii.company_id = ? AND ii.product_id IS NOT NULL
         GROUP BY ii.product_id
         """,
-        (invoice_id,),
+        (invoice_id, cid),
     ).fetchall()
     needed = []
     problems = []
     for row in rows:
         product = db.execute(
-            "SELECT id, name, is_service, stock FROM products WHERE id = ?", (row["product_id"],)
+            "SELECT id, name, is_service, stock FROM products WHERE id = ? AND company_id = ?",
+            (row["product_id"], cid),
         ).fetchone()
         if not product:
             problems.append("un produit de la facture n'existe plus")
@@ -500,15 +668,15 @@ def validate(invoice_id: int):
                     continue
                 updated = db.execute(
                     "UPDATE products SET stock = stock - ?, updated_at = datetime('now') "
-                    "WHERE id = ? AND stock >= ?",
-                    (qty, product["id"], qty),
+                    "WHERE id = ? AND company_id = ? AND stock >= ?",
+                    (qty, product["id"], cid, qty),
                 )
                 if updated.rowcount != 1:
                     raise ValueError("stock insuffisant")
             updated_invoice = db.execute(
                 "UPDATE invoices SET status = 'sent', sent_at = datetime('now'), updated_at = datetime('now') "
-                "WHERE id = ? AND status = 'draft'",
-                (invoice_id,),
+                "WHERE id = ? AND company_id = ? AND status = 'draft'",
+                (invoice_id, cid),
             )
             if updated_invoice.rowcount != 1:
                 raise ValueError("facture déjà validée")
@@ -524,7 +692,10 @@ def validate(invoice_id: int):
 @login_required
 def cancel(invoice_id: int):
     db = get_db()
-    invoice = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    cid = g.company["id"]
+    invoice = db.execute(
+        "SELECT * FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+    ).fetchone()
     if not invoice:
         abort(404)
     if invoice["status"] not in ("draft", "sent", "partial"):
@@ -536,24 +707,26 @@ def cancel(invoice_id: int):
 
     rows = db.execute(
         "SELECT product_id, SUM(quantity) AS qty FROM invoice_items "
-        "WHERE invoice_id = ? AND product_id IS NOT NULL GROUP BY product_id",
-        (invoice_id,),
+        "WHERE invoice_id = ? AND company_id = ? AND product_id IS NOT NULL GROUP BY product_id",
+        (invoice_id, cid),
     ).fetchall()
     with db:
         if invoice["status"] in ("sent", "partial"):
             for row in rows:
                 product = db.execute(
-                    "SELECT is_service FROM products WHERE id = ?", (row["product_id"],)
+                    "SELECT is_service FROM products WHERE id = ? AND company_id = ?",
+                    (row["product_id"], cid),
                 ).fetchone()
                 if product and not product["is_service"]:
                     db.execute(
-                        "UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?",
-                        (row["qty"], row["product_id"]),
+                        "UPDATE products SET stock = stock + ?, updated_at = datetime('now') "
+                        "WHERE id = ? AND company_id = ?",
+                        (row["qty"], row["product_id"], cid),
                     )
         db.execute(
             "UPDATE invoices SET status = 'cancelled', cancelled_at = datetime('now'), updated_at = datetime('now') "
-            "WHERE id = ?",
-            (invoice_id,),
+            "WHERE id = ? AND company_id = ?",
+            (invoice_id, cid),
         )
         log_activity(db, "annulation", "facture", invoice_id, f"Facture {invoice['number']} annulée")
     flash(f"Facture {invoice['number']} annulée." + (" Le stock a été restauré." if invoice["status"] in ("sent", "partial") else ""), "success")
@@ -564,14 +737,17 @@ def cancel(invoice_id: int):
 @login_required
 def delete(invoice_id: int):
     db = get_db()
-    invoice = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    cid = g.company["id"]
+    invoice = db.execute(
+        "SELECT * FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+    ).fetchone()
     if not invoice:
         abort(404)
     if invoice["status"] != "draft":
         flash("Seuls les brouillons peuvent être supprimés. Annulez la facture pour les autres statuts.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     with db:
-        db.execute("DELETE FROM invoices WHERE id = ?", (invoice_id,))
+        db.execute("DELETE FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid))
         log_activity(db, "suppression", "facture", invoice_id, f"Brouillon {invoice['number']} supprimé")
     flash(f"Brouillon {invoice['number']} supprimé.", "success")
     return redirect(url_for("invoices.index"))
@@ -581,22 +757,26 @@ def delete(invoice_id: int):
 @login_required
 def print_view(invoice_id: int):
     db = get_db()
+    cid = g.company["id"]
     invoice = db.execute(
         """
         SELECT i.*, c.name AS client_name, c.company AS client_company, c.email AS client_email,
                c.phone AS client_phone, c.address AS client_address, c.city AS client_city,
                c.ninea AS client_ninea
-        FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = ?
+        FROM invoices i JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
+        WHERE i.id = ? AND i.company_id = ?
         """,
-        (invoice_id,),
+        (invoice_id, cid),
     ).fetchone()
     if not invoice:
         abort(404)
     items = db.execute(
-        "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position, id", (invoice_id,)
+        "SELECT * FROM invoice_items WHERE invoice_id = ? AND company_id = ? ORDER BY position, id",
+        (invoice_id, cid),
     ).fetchall()
     payments = db.execute(
-        "SELECT * FROM payments WHERE invoice_id = ? ORDER BY paid_at, id", (invoice_id,)
+        "SELECT * FROM payments WHERE invoice_id = ? AND company_id = ? ORDER BY paid_at, id",
+        (invoice_id, cid),
     ).fetchall()
     settings = get_settings(db)
     return render_template(
@@ -605,7 +785,7 @@ def print_view(invoice_id: int):
         items=items,
         payments=payments,
         settings=settings,
-        amount_words=amount_to_words_fr(invoice["total"]),
+        amount_words=amount_to_words_currency(invoice["total"], invoice["currency_code"]),
         remaining=max(0, invoice["total"] - invoice["amount_paid"]),
     )
 
@@ -614,16 +794,21 @@ def print_view(invoice_id: int):
 @login_required
 def add_payment(invoice_id: int):
     db = get_db()
-    invoice = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    cid = g.company["id"]
+    invoice = db.execute(
+        "SELECT * FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+    ).fetchone()
     if not invoice:
         abort(404)
     if invoice["status"] not in ("sent", "partial"):
         flash("Les paiements ne sont acceptés que sur une facture envoyée ou partiellement payée.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
 
+    code = invoice["currency_code"] or active_currency_code()
+    decimals = currency_decimals(code)
     remaining = invoice["total"] - invoice["amount_paid"]
     amount_raw = request.form.get("amount", "")
-    amount = parse_amount(amount_raw)
+    amount = parse_amount(amount_raw, decimals)
     method = clean_line(request.form.get("method"), 40)
     reference = clean_line(request.form.get("reference"), 80)
     paid_at = parse_date(request.form.get("paid_at")) or today_iso()
@@ -632,7 +817,7 @@ def add_payment(invoice_id: int):
         flash("Montant de paiement invalide.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
     if amount > remaining:
-        flash(f"Le montant dépasse le reste à payer ({remaining} FCFA).", "error")
+        flash(f"Le montant dépasse le reste à payer ({format_money(remaining, code)}).", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
     if method not in PAYMENT_METHODS:
         flash("Mode de paiement invalide.", "error")
@@ -642,17 +827,18 @@ def add_payment(invoice_id: int):
     new_status = "paid" if new_paid >= invoice["total"] else "partial"
     with db:
         db.execute(
-            "INSERT INTO payments (invoice_id, amount, method, reference, paid_at, created_by) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (invoice_id, amount, method, reference, paid_at, g.user["id"]),
+            "INSERT INTO payments (company_id, invoice_id, amount, currency_code, method, reference, paid_at, created_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (cid, invoice_id, amount, code, method, reference, paid_at, g.user["id"]),
         )
         db.execute(
-            "UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') WHERE id = ?",
-            (new_paid, new_status, invoice_id),
+            "UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') "
+            "WHERE id = ? AND company_id = ?",
+            (new_paid, new_status, invoice_id, cid),
         )
         log_activity(
             db, "paiement", "facture", invoice_id,
-            f"Paiement de {amount} FCFA ({method}) sur {invoice['number']}",
+            f"Paiement de {format_money(amount, code)} ({method}) sur {invoice['number']}",
         )
     flash("Paiement enregistré : facture " + ("payée." if new_status == "paid" else "partiellement payée."), "success")
     return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
@@ -662,10 +848,15 @@ def add_payment(invoice_id: int):
 @admin_required
 def delete_payment(payment_id: int):
     db = get_db()
-    payment = db.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+    cid = g.company["id"]
+    payment = db.execute(
+        "SELECT * FROM payments WHERE id = ? AND company_id = ?", (payment_id, cid)
+    ).fetchone()
     if not payment:
         abort(404)
-    invoice = db.execute("SELECT * FROM invoices WHERE id = ?", (payment["invoice_id"],)).fetchone()
+    invoice = db.execute(
+        "SELECT * FROM invoices WHERE id = ? AND company_id = ?", (payment["invoice_id"], cid)
+    ).fetchone()
     if not invoice:
         abort(404)
     if invoice["status"] == "cancelled":
@@ -673,9 +864,10 @@ def delete_payment(payment_id: int):
         return redirect(url_for("invoices.detail", invoice_id=invoice["id"]))
 
     with db:
-        db.execute("DELETE FROM payments WHERE id = ?", (payment_id,))
+        db.execute("DELETE FROM payments WHERE id = ? AND company_id = ?", (payment_id, cid))
         paid = db.execute(
-            "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ?", (invoice["id"],)
+            "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ? AND company_id = ?",
+            (invoice["id"], cid),
         ).fetchone()[0]
         if paid >= invoice["total"]:
             new_status = "paid"
@@ -684,8 +876,9 @@ def delete_payment(payment_id: int):
         else:
             new_status = "sent"
         db.execute(
-            "UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') WHERE id = ?",
-            (paid, new_status, invoice["id"]),
+            "UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') "
+            "WHERE id = ? AND company_id = ?",
+            (paid, new_status, invoice["id"], cid),
         )
         log_activity(db, "suppression_paiement", "facture", invoice["id"], f"Paiement #{payment_id} supprimé")
     flash("Paiement supprimé et facture recalculée.", "success")
@@ -696,20 +889,23 @@ def delete_payment(payment_id: int):
 @login_required
 def payments_index():
     db = get_db()
+    cid = g.company["id"]
+    base = active_currency_code()
     q = clean_line(request.args.get("q"), 80)
     page = parse_int(request.args.get("page"), 1, 100000) or 1
-    where = ""
-    params: list = []
+    clauses = ["p.company_id = ?"]
+    params: list = [cid]
     if q:
         like = f"%{q}%"
-        where = (
-            "WHERE i.number LIKE ? OR c.name LIKE ? OR c.company LIKE ? "
-            "OR p.reference LIKE ? OR p.method LIKE ?"
+        clauses.append(
+            "(i.number LIKE ? OR c.name LIKE ? OR c.company LIKE ? OR p.reference LIKE ? OR p.method LIKE ?)"
         )
-        params = [like] * 5
+        params.extend([like] * 5)
+    where = "WHERE " + " AND ".join(clauses)
     total = db.execute(
-        f"SELECT COUNT(*) FROM payments p JOIN invoices i ON i.id = p.invoice_id "
-        f"JOIN clients c ON c.id = i.client_id {where}",
+        f"SELECT COUNT(*) FROM payments p "
+        f"JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id "
+        f"JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id {where}",
         params,
     ).fetchone()[0]
     pages = max(1, math.ceil(total / PAYMENTS_PER_PAGE))
@@ -718,17 +914,19 @@ def payments_index():
         f"""
         SELECT p.*, i.number AS invoice_number, i.status AS invoice_status, c.name AS client_name
         FROM payments p
-        JOIN invoices i ON i.id = p.invoice_id
-        JOIN clients c ON c.id = i.client_id
+        JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+        JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         {where}
         ORDER BY p.paid_at DESC, p.id DESC
         LIMIT ? OFFSET ?
         """,
         [*params, PAYMENTS_PER_PAGE, (page - 1) * PAYMENTS_PER_PAGE],
     ).fetchall()
+    amount_expr = base_amount_sql("p.amount", "i.exchange_rate", "i.currency_code", base)
     total_amount = db.execute(
-        "SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON i.id = p.invoice_id "
-        "JOIN clients c ON c.id = i.client_id " + where,
+        f"SELECT COALESCE(SUM({amount_expr}), 0) FROM payments p "
+        f"JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id "
+        f"JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id " + where,
         params,
     ).fetchone()[0]
     return render_template(

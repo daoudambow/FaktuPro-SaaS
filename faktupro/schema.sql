@@ -1,4 +1,30 @@
--- FaktuPro — schéma SQLite (PRAGMA gérés par db.py)
+-- FaktuPro SaaS — schéma SQLite multi-entreprises (PRAGMA gérés par db.py)
+
+CREATE TABLE IF NOT EXISTS plans (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price_monthly INTEGER NOT NULL DEFAULT 0 CHECK (price_monthly >= 0),
+    price_yearly INTEGER NOT NULL DEFAULT 0 CHECK (price_yearly >= 0),
+    max_users INTEGER,
+    max_clients INTEGER,
+    max_products INTEGER,
+    max_invoices_month INTEGER,
+    multi_currency INTEGER NOT NULL DEFAULT 0 CHECK (multi_currency IN (0, 1)),
+    advanced_reports INTEGER NOT NULL DEFAULT 0 CHECK (advanced_reports IN (0, 1)),
+    exports INTEGER NOT NULL DEFAULT 1 CHECK (exports IN (0, 1)),
+    support_level TEXT NOT NULL DEFAULT 'email',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS currencies (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    decimals INTEGER NOT NULL DEFAULT 2 CHECK (decimals >= 0 AND decimals <= 4),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+);
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -9,11 +35,88 @@ CREATE TABLE IF NOT EXISTS users (
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     session_epoch INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    last_login TEXT
+    last_login TEXT,
+    is_superadmin INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
+    email_verified_at TEXT,
+    last_company_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS companies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    legal_form TEXT NOT NULL DEFAULT '',
+    base_currency TEXT NOT NULL DEFAULT 'XOF',
+    country TEXT NOT NULL DEFAULT '',
+    timezone TEXT NOT NULL DEFAULT 'Africa/Dakar',
+    locale TEXT NOT NULL DEFAULT 'fr',
+    owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS memberships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (company_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (company_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS company_currencies (
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    currency_code TEXT NOT NULL REFERENCES currencies(code),
+    rate_to_base REAL NOT NULL DEFAULT 1 CHECK (rate_to_base > 0),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (company_id, currency_code)
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL UNIQUE REFERENCES companies(id) ON DELETE CASCADE,
+    plan_code TEXT NOT NULL REFERENCES plans(code),
+    status TEXT NOT NULL DEFAULT 'trialing'
+        CHECK (status IN ('trialing', 'active', 'past_due', 'suspended', 'cancelled')),
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'yearly')),
+    trial_ends_at TEXT,
+    current_period_start TEXT,
+    current_period_end TEXT,
+    cancel_at_period_end INTEGER NOT NULL DEFAULT 0 CHECK (cancel_at_period_end IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS billing_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    subscription_id INTEGER REFERENCES subscriptions(id) ON DELETE SET NULL,
+    reference TEXT NOT NULL UNIQUE,
+    provider TEXT NOT NULL DEFAULT 'manual',
+    provider_ref TEXT NOT NULL DEFAULT '',
+    plan_code TEXT NOT NULL REFERENCES plans(code),
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'yearly')),
+    amount INTEGER NOT NULL CHECK (amount >= 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed', 'cancelled')),
+    checkout_url TEXT NOT NULL DEFAULT '',
+    paid_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     company TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
@@ -28,7 +131,8 @@ CREATE TABLE IF NOT EXISTS clients (
 
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sku TEXT UNIQUE COLLATE NOCASE,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sku TEXT COLLATE NOCASE,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT '',
@@ -40,12 +144,14 @@ CREATE TABLE IF NOT EXISTS products (
     is_service INTEGER NOT NULL DEFAULT 0 CHECK (is_service IN (0, 1)),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (company_id, sku)
 );
 
 CREATE TABLE IF NOT EXISTS invoices (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    number TEXT NOT NULL UNIQUE,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    number TEXT NOT NULL,
     client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
     status TEXT NOT NULL DEFAULT 'draft'
         CHECK (status IN ('draft', 'sent', 'partial', 'paid', 'cancelled')),
@@ -58,15 +164,19 @@ CREATE TABLE IF NOT EXISTS invoices (
     tax_amount INTEGER NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
     total INTEGER NOT NULL DEFAULT 0 CHECK (total >= 0),
     amount_paid INTEGER NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    exchange_rate REAL NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     sent_at TEXT,
-    cancelled_at TEXT
+    cancelled_at TEXT,
+    UNIQUE (company_id, number)
 );
 
 CREATE TABLE IF NOT EXISTS invoice_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
     product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
     description TEXT NOT NULL,
@@ -78,8 +188,10 @@ CREATE TABLE IF NOT EXISTS invoice_items (
 
 CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
     amount INTEGER NOT NULL CHECK (amount > 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
     method TEXT NOT NULL,
     reference TEXT NOT NULL DEFAULT '',
     paid_at TEXT NOT NULL,
@@ -89,6 +201,7 @@ CREATE TABLE IF NOT EXISTS payments (
 
 CREATE TABLE IF NOT EXISTS activity_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER REFERENCES companies(id) ON DELETE CASCADE,
     user_id INTEGER,
     user_name TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL,
@@ -99,16 +212,60 @@ CREATE TABLE IF NOT EXISTS activity_log (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL DEFAULT ''
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name COLLATE NOCASE);
-CREATE INDEX IF NOT EXISTS idx_products_name ON products(name COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS invitations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    email TEXT NOT NULL COLLATE NOCASE,
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    token_hash TEXT NOT NULL UNIQUE,
+    invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    expires_at TEXT NOT NULL,
+    accepted_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_key TEXT NOT NULL,
+    attempted_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    to_email TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_memberships_company ON memberships(company_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_clients_company ON clients(company_id, name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_products_company ON products(company_id, name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_invoices_company ON invoices(company_id, status);
 CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
-CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
-CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(issue_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(company_id, issue_date);
 CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_company ON invoice_items(company_id);
 CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
-CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_payments_company ON payments(company_id, paid_at);
+CREATE INDEX IF NOT EXISTS idx_activity_company ON activity_log(company_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
+CREATE INDEX IF NOT EXISTS idx_invitations_company ON invitations(company_id, email);
+CREATE INDEX IF NOT EXISTS idx_login_attempts_key ON login_attempts(scope_key, attempted_at);
+CREATE INDEX IF NOT EXISTS idx_billing_company ON billing_transactions(company_id, status);

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Formules{% endblock %}
+{% block page_title %}Formules d'abonnement{% endblock %}
+{% block page_subtitle %}Grille tarifaire et quotas appliqués à toutes les entreprises de la plateforme.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('platform.index') }}">{{ icon('arrow-left', 17) }} Console</a>
+{% endblock %}
+
+{% block content %}
+<div class="plans-grid">
+  {% for plan in plans %}
+  <article class="plan-card {{ 'plan-card-featured' if plan.code == 'professional' }}">
+    {% if plan.code == 'professional' %}<span class="plan-ribbon">Le plus choisi</span>{% endif %}
+    <h3>{{ plan.name }} <span class="badge badge-draft">{{ plan.code }}</span></h3>
+    <p class="plan-desc">{{ plan.description }}</p>
+    <p class="plan-price">{{ plan.price_monthly|money('XOF') }}<span>/ mois</span></p>
+    <p class="plan-yearly">ou {{ plan.price_yearly|money('XOF') }} / an</p>
+    <ul class="plan-features">
+      <li>{{ icon('users', 16) }}{% if plan.max_users %}Jusqu'à {{ plan.max_users }} utilisateurs{% else %}Utilisateurs illimités{% endif %}</li>
+      <li>{{ icon('clients', 16) }}{% if plan.max_clients %}Jusqu'à {{ plan.max_clients }} clients{% else %}Clients illimités{% endif %}</li>
+      <li>{{ icon('products', 16) }}{% if plan.max_products %}Jusqu'à {{ plan.max_products }} produits{% else %}Produits illimités{% endif %}</li>
+      <li>{{ icon('invoice', 16) }}{% if plan.max_invoices_month %}Jusqu'à {{ plan.max_invoices_month }} factures / mois{% else %}Factures illimitées{% endif %}</li>
+      <li>{{ icon('wallet', 16) }} Multidevises : {{ 'oui' if plan.multi_currency else 'non' }}</li>
+      <li>{{ icon('reports', 16) }} Rapports avancés : {{ 'oui' if plan.advanced_reports else 'non' }}</li>
+      <li>{{ icon('download', 16) }} Exports CSV : {{ 'oui' if plan.exports else 'non' }}</li>
+      <li>{{ icon('shield', 16) }} Support : {{ plan.support_level }}</li>
+    </ul>
+  </article>
+  {% endfor %}
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Détail des quotas</h2>
+      <p class="card-sub">Valeurs actives enregistrées dans la base de données (mise à jour : {{ today|datefr }}).</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Formule</th>
+          <th class="num">Mensuel</th>
+          <th class="num">Annuel</th>
+          <th class="num">Utilisateurs</th>
+          <th class="num">Clients</th>
+          <th class="num">Produits</th>
+          <th class="num">Factures / mois</th>
+          <th>Multidevises</th>
+          <th>Rapports avancés</th>
+          <th>Exports</th>
+          <th>Support</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for plan in plans %}
+        <tr>
+          <td class="strong">{{ plan.code }}</td>
+          <td>{{ plan.name }}</td>
+          <td class="num nowrap">{{ plan.price_monthly|money('XOF') }}</td>
+          <td class="num nowrap">{{ plan.price_yearly|money('XOF') }}</td>
+          <td class="num">{{ plan.max_users if plan.max_users else 'Illimité' }}</td>
+          <td class="num">{{ plan.max_clients if plan.max_clients else 'Illimité' }}</td>
+          <td class="num">{{ plan.max_products if plan.max_products else 'Illimité' }}</td>
+          <td class="num">{{ plan.max_invoices_month if plan.max_invoices_month else 'Illimité' }}</td>
+          <td>{{ 'Oui' if plan.multi_currency else 'Non' }}</td>
+          <td>{{ 'Oui' if plan.advanced_reports else 'Non' }}</td>
+          <td>{{ 'Oui' if plan.exports else 'Non' }}</td>
+          <td>{{ plan.support_level }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="hint card-hint">Les formules par défaut sont définies dans <code>faktupro/billing.py</code> et initialisées automatiquement au démarrage. Les entreprises reçoivent un essai Professional de 14 jours à la création.</p>
+</section>
+{% endblock %}

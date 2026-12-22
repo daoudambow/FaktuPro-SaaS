@@ -15,14 +15,47 @@
 <div class="app-shell">
   <aside class="sidebar" id="app-sidebar" aria-label="Navigation principale">
     <div class="sidebar-brand">
-      <a href="{{ url_for('main.dashboard') }}" class="brand">
+      <a href="{{ url_for('main.dashboard') if g.company else url_for('companies.index') }}" class="brand">
         <span class="brand-mark">{{ icon('wallet', 20) }}</span>
         <span class="brand-text">Faktu<span>Pro</span></span>
       </a>
       <button type="button" class="icon-btn sidebar-close" data-sidebar-close aria-label="Fermer le menu">{{ icon('x', 20) }}</button>
     </div>
 
+    {% if g.company %}
+    <details class="company-switcher">
+      <summary>
+        <span class="company-switcher-label">Entreprise active</span>
+        <strong>{{ g.company.name }}</strong>
+        <small>{{ g.company.base_currency }}{% if subscription_state and subscription_state.plan %} · {{ subscription_state.plan.plan_name }}{% endif %}</small>
+      </summary>
+      <div class="company-switcher-panel">
+        {% for co in user_companies %}
+        {% if co.id == g.company.id %}
+        <div class="company-option current">
+          <strong>{{ co.name }}</strong>
+          <small>{{ co.base_currency }} · {{ co.plan_name or 'Sans abonnement' }}</small>
+        </div>
+        {% else %}
+        <form method="post" action="{{ url_for('companies.select', company_id=co.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="company-option">
+            <strong>{{ co.name }}</strong>
+            <small>{{ co.base_currency }} · {{ co.plan_name or 'Sans abonnement' }}</small>
+          </button>
+        </form>
+        {% endif %}
+        {% endfor %}
+        <div class="company-switcher-links">
+          <a class="link" href="{{ url_for('companies.index') }}">Mes entreprises</a>
+          <a class="link" href="{{ url_for('companies.onboarding') }}">Nouvelle entreprise</a>
+        </div>
+      </div>
+    </details>
+    {% endif %}
+
     <nav class="nav">
+      {% if g.company %}
       <p class="nav-label">Pilotage</p>
       <a class="nav-link {{ 'active' if request.endpoint == 'main.dashboard' }}" href="{{ url_for('main.dashboard') }}">
         {{ icon('dashboard') }}<span>Tableau de bord</span>
@@ -46,6 +79,14 @@
         {{ icon('reports') }}<span>Rapports</span>
       </a>
 
+      <p class="nav-label">Espace &amp; abonnement</p>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('billing.') }}" href="{{ url_for('billing.index') }}">
+        {{ icon('wallet') }}<span>Abonnement</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('companies.') }}" href="{{ url_for('companies.index') }}">
+        {{ icon('building') }}<span>Mes entreprises</span>
+      </a>
+
       {% if g.user.role == 'admin' %}
       <p class="nav-label">Administration</p>
       <a class="nav-link {{ 'active' if request.endpoint in ('admin.users', 'admin.user_create', 'admin.user_edit') }}" href="{{ url_for('admin.users') }}">
@@ -58,6 +99,19 @@
         {{ icon('settings') }}<span>Paramètres</span>
       </a>
       {% endif %}
+      {% else %}
+      <p class="nav-label">Espace</p>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('companies.') }}" href="{{ url_for('companies.index') }}">
+        {{ icon('building') }}<span>Mes entreprises</span>
+      </a>
+      {% endif %}
+
+      {% if g.user.is_superadmin %}
+      <p class="nav-label">Plateforme</p>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('platform.') }}" href="{{ url_for('platform.index') }}">
+        {{ icon('shield') }}<span>Console superadmin</span>
+      </a>
+      {% endif %}
     </nav>
 
     <div class="sidebar-foot">
@@ -65,7 +119,7 @@
         <span class="avatar">{{ g.user.name|initials }}</span>
         <span class="user-chip-text">
           <strong>{{ g.user.name }}</strong>
-          <small>{{ 'Administrateur' if g.user.role == 'admin' else 'Agent' }}</small>
+          <small>{{ 'Administrateur' if g.user.role == 'admin' else 'Agent' }}{% if g.user.is_superadmin %} · Superadmin{% endif %}</small>
         </span>
       </a>
       <form method="post" action="{{ url_for('auth.logout') }}">
@@ -89,12 +143,18 @@
 
     <main class="page">
       {% include "_flashes.html" %}
+      {% if subscription_state and subscription_state.warning and subscription_state.access_allowed %}
+      <div class="alert alert-warning" role="status">
+        <span class="alert-icon">{{ icon('alert-triangle', 18) }}</span>
+        <p class="alert-text">{{ subscription_state.warning }} <a class="link" href="{{ url_for('billing.index') }}">Voir mon abonnement</a></p>
+      </div>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
 
     <footer class="app-footer">
-      <span><strong>FaktuPro</strong> — facturation, clients &amp; stock</span>
-      <span>Données stockées localement (SQLite)</span>
+      <span><strong>FaktuPro</strong> — facturation, clients &amp; stock pour l'Afrique</span>
+      <span>{% if g.company %}{{ g.company.name }} · {{ g.company.base_currency }}{% else %}SaaS multi-entreprises{% endif %}</span>
     </footer>
   </div>
 </div>

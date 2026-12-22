@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Abonnement{% endblock %}
+{% block page_title %}Abonnement &amp; facturation{% endblock %}
+{% block page_subtitle %}Gérez votre formule, suivez vos quotas et vos demandes de paiement.{% endblock %}
+
+{% block content %}
+{% if state.warning %}
+<div class="alert {{ 'alert-error' if state.expired else 'alert-warning' }}" role="status">
+  <span class="alert-icon">{{ icon('alert-triangle', 18) }}</span>
+  <p class="alert-text">{{ state.warning }}</p>
+</div>
+{% endif %}
+
+<div class="dash-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Formule actuelle</h2>
+        <p class="card-sub">État de votre abonnement pour {{ g.company.name }}.</p>
+      </div>
+      <span class="badge {{ 'badge-paid' if state.status == 'active' else 'badge-partial' if state.status == 'trialing' else 'badge-cancelled' if state.status in ('suspended', 'past_due') else 'badge-draft' }}">{{ state.status_label }}</span>
+    </div>
+
+    {% if state.plan %}
+    <div class="subscription-headline">
+      <div>
+        <span class="eyebrow">Formule</span>
+        <h3 class="subscription-plan-name">{{ state.plan.plan_name }}</h3>
+        <p class="muted">{{ state.plan.plan_description }}</p>
+      </div>
+      <div class="subscription-price">
+        {% if state.status == 'trialing' %}
+        <strong>Essai gratuit</strong>
+        <span class="muted small">{% if state.days_left is not none and state.days_left >= 0 %}Se termine dans {{ state.days_left }} jour(s){% else %}Période d'essai expirée{% endif %}</span>
+        {% else %}
+        <strong>{{ state.plan.price_monthly|money('XOF') }}<small>/ mois</small></strong>
+        <span class="muted small">ou {{ state.plan.price_yearly|money('XOF') }} / an</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <dl class="meta-grid">
+      <div><dt>Cycle de facturation</dt><dd>{{ cycle_labels.get(state.subscription.billing_cycle, state.subscription.billing_cycle) }}</dd></div>
+      {% if state.subscription.trial_ends_at %}<div><dt>Fin de l'essai</dt><dd>{{ state.subscription.trial_ends_at|datefr }}</dd></div>{% endif %}
+      {% if state.subscription.current_period_start %}<div><dt>Début de période</dt><dd>{{ state.subscription.current_period_start|datefr }}</dd></div>{% endif %}
+      {% if state.subscription.current_period_end %}<div><dt>Fin de période</dt><dd>{{ state.subscription.current_period_end|datefr }}</dd></div>{% endif %}
+      <div><dt>Support</dt><dd>{{ support_labels.get(state.plan.support_level, state.plan.support_level) }}</dd></div>
+      <div><dt>Renouvellement</dt><dd>{{ 'Non renouvelé' if state.subscription.cancel_at_period_end else 'Automatique / manuel' }}</dd></div>
+    </dl>
+
+    {% if g.user.role == 'admin' %}
+    <div class="subscription-actions">
+      {% if state.subscription.cancel_at_period_end %}
+      <form method="post" action="{{ url_for('billing.resume') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-primary">{{ icon('check-circle', 16) }} Réactiver le renouvellement</button>
+      </form>
+      {% elif state.status in ('active', 'trialing') %}
+      <form method="post" action="{{ url_for('billing.cancel') }}" data-confirm="Demander l'annulation de l'abonnement à la fin de la période en cours ?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Ne pas renouveler</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="empty-state empty-state-sm">
+      <p class="muted">Aucun abonnement actif. Choisissez une formule ci-dessous pour démarrer.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Utilisation des quotas</h2>
+        <p class="card-sub">Consommation du mois en cours sur votre formule.</p>
+      </div>
+    </div>
+    {% if state.plan %}
+    {% set rows = [
+      ('Utilisateurs', usage.users, state.plan.max_users),
+      ('Clients', usage.clients, state.plan.max_clients),
+      ('Produits & services', usage.products, state.plan.max_products),
+      ('Factures ce mois-ci', usage.invoices_month, state.plan.max_invoices_month)
+    ] %}
+    <div class="quota-list">
+      {% for label, current, limit in rows %}
+      <div class="quota-row">
+        <div class="quota-row-head">
+          <span>{{ label }}</span>
+          <strong>{% if limit %}{{ current }} / {{ limit }}{% else %}{{ current }} / illimité{% endif %}</strong>
+        </div>
+        {% if limit %}
+        {% set pct = ((current * 100 / limit)|round(0)|int) %}
+        <progress class="meter" max="100" value="{{ pct if pct <= 100 else 100 }}">{{ pct }}%</progress>
+        {% else %}
+        <progress class="meter" max="100" value="8">Illimité</progress>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <ul class="feature-checks">
+      <li>{{ icon('check-circle', 16) if state.plan.multi_currency else icon('ban', 16) }} Factures multidevises : {{ 'incluses' if state.plan.multi_currency else 'non incluses' }}</li>
+      <li>{{ icon('check-circle', 16) if state.plan.exports else icon('ban', 16) }} Exports CSV : {{ 'inclus' if state.plan.exports else 'non inclus' }}</li>
+      <li>{{ icon('check-circle', 16) if state.plan.advanced_reports else icon('ban', 16) }} Rapports avancés : {{ 'inclus' if state.plan.advanced_reports else 'non inclus' }}</li>
+    </ul>
+    {% else %}
+    <p class="muted">Choisissez une formule pour afficher vos quotas.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Choisir une formule</h2>
+      <p class="card-sub">Changez de formule à tout moment. {% if payment_provider == 'manual' %}Le paiement est validé manuellement par notre équipe après votre demande.{% else %}Vous serez redirigé vers la page de paiement sécurisée.{% endif %}</p>
+    </div>
+  </div>
+  <div class="plans-grid plans-grid-compact">
+    {% for plan in plans %}
+    <article class="plan-card {{ 'plan-card-featured' if state.plan and state.plan.plan_code == plan.code }}">
+      {% if state.plan and state.plan.plan_code == plan.code %}<span class="plan-ribbon">Formule actuelle</span>{% endif %}
+      <h3>{{ plan.name }}</h3>
+      <p class="plan-desc">{{ plan.description }}</p>
+      <p class="plan-price">{{ plan.price_monthly|money('XOF') }}<span>/ mois</span></p>
+      <p class="plan-yearly">ou {{ plan.price_yearly|money('XOF') }} / an</p>
+      <ul class="plan-features">
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_users %}Jusqu'à {{ plan.max_users }} utilisateurs{% else %}Utilisateurs illimités{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_clients %}Jusqu'à {{ plan.max_clients }} clients{% else %}Clients illimités{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_products %}Jusqu'à {{ plan.max_products }} produits{% else %}Produits illimités{% endif %}</li>
+        <li>{{ icon('check-circle', 16) }}{% if plan.max_invoices_month %}Jusqu'à {{ plan.max_invoices_month }} factures / mois{% else %}Factures illimitées{% endif %}</li>
+        <li>{{ icon('check-circle', 16) if plan.multi_currency else icon('ban', 16) }} {{ 'Factures multidevises' if plan.multi_currency else 'Devise unique' }}</li>
+        <li>{{ icon('check-circle', 16) if plan.exports else icon('ban', 16) }} {{ 'Exports CSV' if plan.exports else 'Sans exports CSV' }}</li>
+        <li>{{ icon('check-circle', 16) if plan.advanced_reports else icon('ban', 16) }} {{ 'Rapports avancés' if plan.advanced_reports else 'Rapports essentiels' }}</li>
+        <li>{{ icon('shield', 16) }} Support {{ support_labels.get(plan.support_level, plan.support_level)|lower }}</li>
+      </ul>
+      {% if g.user.role == 'admin' %}
+      <form method="post" action="{{ url_for('billing.choose_plan') }}" class="plan-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="plan_code" value="{{ plan.code }}">
+        <div class="field">
+          <label for="cycle_{{ plan.code }}">Cycle de facturation</label>
+          <select class="input select" id="cycle_{{ plan.code }}" name="billing_cycle">
+            <option value="monthly">Mensuel — {{ plan.price_monthly|money('XOF') }}</option>
+            <option value="yearly">Annuel — {{ plan.price_yearly|money('XOF') }} (2 mois offerts)</option>
+          </select>
+        </div>
+        <button type="submit" class="btn {{ 'btn-primary' if plan.code == 'professional' else 'btn-secondary' }} btn-block">
+          {{ icon('wallet', 16) }} {{ 'Prolonger / souscrire' if state.plan and state.plan.plan_code == plan.code else 'Choisir ' ~ plan.name }}
+        </button>
+      </form>
+      {% else %}
+      <p class="hint">Seul un administrateur de l'entreprise peut modifier l'abonnement.</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Historique des demandes et paiements</h2>
+      <p class="card-sub">Vos 20 dernières transactions d'abonnement.</p>
+    </div>
+  </div>
+  {% if transactions %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Référence</th>
+          <th>Formule</th>
+          <th>Cycle</th>
+          <th class="num">Montant</th>
+          <th>Statut</th>
+          <th>Moyen</th>
+          <th>Créée le</th>
+          <th>Payée le</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for tx in transactions %}
+        <tr>
+          <td class="nowrap strong">{{ tx.reference }}</td>
+          <td>{{ tx.plan_code }}</td>
+          <td>{{ cycle_labels.get(tx.billing_cycle, tx.billing_cycle) }}</td>
+          <td class="num nowrap">{{ tx.amount|money(tx.currency_code or 'XOF') }}</td>
+          <td>
+            {% if tx.status == 'paid' %}<span class="badge badge-paid">Payée</span>
+            {% elif tx.status == 'pending' %}<span class="badge badge-partial">En attente</span>
+            {% elif tx.status == 'failed' %}<span class="badge badge-cancelled">Échouée</span>
+            {% else %}<span class="badge badge-draft">{{ tx.status }}</span>{% endif %}
+          </td>
+          <td>{{ tx.provider or 'manual' }}</td>
+          <td class="nowrap">{{ tx.created_at|datetimefr }}</td>
+          <td class="nowrap">{{ tx.paid_at|datetimefr if tx.paid_at else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state empty-state-sm"><p class="muted">Aucune transaction pour le moment.</p></div>
+  {% endif %}
+</section>
+{% endblock %}

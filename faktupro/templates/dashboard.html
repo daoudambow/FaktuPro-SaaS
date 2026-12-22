@@ -152,7 +152,7 @@
             <td><a class="link strong" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>
             <td>{{ inv.client_name }}</td>
             <td class="nowrap">{{ inv.issue_date|datefr }}</td>
-            <td class="num nowrap">{{ inv.total|fcfa }}</td>
+            <td class="num nowrap">{{ inv.total|money(inv.currency_code) }}</td>
             <td>{{ m.status_badge(inv.status) }}</td>
             <td class="actions-col"><a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">Voir</a></td>
           </tr>
