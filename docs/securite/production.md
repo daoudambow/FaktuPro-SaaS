@@ -23,23 +23,35 @@ python -c "import secrets; print(secrets.token_hex(32))"
 ## 2. Chiffrement au repos
 
 - **Sauvegardes** : chiffrées en AES-256-GCM avant écriture disque (`faktupro/backups.py`),
-  avec contrôle d'intégrité SQLite et format propriétaire `FPBK1`.
+  avec contrôle d'intégrité SQLite ou validation du dump logique PostgreSQL, format
+  propriétaire `FPBK1`.
 - **Secrets 2FA** : chiffrés avec Fernet (AES) et clé dérivée de `ENCRYPTION_KEY`/`SECRET_KEY`.
 - **Codes de secours** : hachés SHA-256, jamais stockés en clair.
 - **Mots de passe** : hachés scrypt avec sel aléatoire.
-- **Base SQLite** : chiffrer le volume/disque au niveau infrastructure
-  (chiffrement de disque du fournisseur cloud, LUKS, BitLocker) et restreindre
-  les permissions du fichier `faktupro.sqlite`. Pour un chiffrement applicatif
-  de la base entière, migrer vers PostgreSQL avec chiffrement au repos fourni
-  par l'hébergeur (voir section 4).
+- **Base de données** : PostgreSQL managé (Neon, Render Postgres…) avec SSL obligatoire
+  (`?sslmode=require`) et chiffrement au repos fourni par l'hébergeur. En SQLite
+  (développement), chiffrer le volume/disque au niveau infrastructure
+  (LUKS, BitLocker, chiffrement du fournisseur) et restreindre les permissions du
+  fichier `faktupro.sqlite`.
+- **Logos** : avec `STORAGE_BACKEND=db` (recommandé sur Render Free sans disque), les
+  fichiers sont stockés dans la table PostgreSQL `branding_files`, donc chiffrés au repos
+  par l'hébergeur et sauvegardés avec la base.
 
 ## 3. Sauvegardes et restauration
 
-Les sauvegardes sont créées automatiquement en arrière-plan toutes les
-`AUTO_BACKUP_HOURS` heures (24 par défaut) dans `BACKUP_DIR` (par défaut
+En **SQLite**, les sauvegardes sont créées automatiquement en arrière-plan toutes
+les `AUTO_BACKUP_HOURS` heures (24 par défaut) dans `BACKUP_DIR` (par défaut
 `<dossier de la base>/backups`). `BACKUP_KEEP` fixe le nombre de sauvegardes
 conservées (14 par défaut). Elles utilisent l'API `sqlite3.backup()`, donc
 fonctionnent serveur en marche (WAL inclus).
+
+En **PostgreSQL** (`DATABASE_URL` renseignée), `create_backup()` produit un dump
+logique JSON de toutes les tables (y compris `branding_files`), le valide, puis
+l'écrit chiffré AES-256-GCM. La restauration remplace les données dans une
+transaction et réaligne les séquences `BIGSERIAL`. Sur **Render Free** (disque
+éphémère), laissez `AUTO_BACKUP_ENABLED=0` : utilisez les snapshots/restauration
+Neon et lancez `backup-create` depuis un poste local pour conserver une copie
+hors site.
 
 Commandes :
 
@@ -67,32 +79,44 @@ Copier également les sauvegardes hors du serveur (stockage objet chiffré,
 rétention séparée) : une sauvegarde sur le même disque ne protège pas d'une
 perte de l'hébergeur.
 
-## 4. PostgreSQL (Lot 3)
+## 4. PostgreSQL (double moteur actif)
 
-Le schéma cible est fourni dans `faktupro/schema_postgres.sql` et le script de
-migration dans `tools/migrate_sqlite_to_postgres.py` (dépendances :
-`requirements-postgres.txt`). La migration copie toutes les tables dans l'ordre
-des clés étrangères et réaligne les séquences.
+Le runtime supporte **SQLite** (si `DATABASE_URL` est vide) ou **PostgreSQL** (dès que
+`DATABASE_URL` est renseignée, via `psycopg[binary]`). Le schéma
+`faktupro/schema_postgres.sql` est appliqué automatiquement au démarrage (verrou
+consultatif pour éviter les courses entre workers Gunicorn). L'adaptateur
+`faktupro/db.py` traduit à la volée le dialecte SQLite utilisé par l'application
+(`?` → `%s`, `datetime('now')`, `julianday`, `INSERT OR IGNORE`, `LIKE` → `ILIKE`,
+`COLLATE NOCASE`, `ROUND`, `lastrowid` via `RETURNING id`) et le pooler Neon est
+supporté (`prepare_threshold=None`).
 
-> **Statut** : l'adaptateur d'exécution PostgreSQL n'est pas encore branché dans
-> `db.py` (le runtime actuel reste SQLite). La bascule complète nécessite une
-> instance PostgreSQL de test pour valider les requêtes, les fonctions de date
-> (`datetime('now')`, `julianday`) et les sauvegardes. Utiliser PostgreSQL comme
-> cible d'hébergement managé avec chiffrement au repos activé, sauvegardes
-> automatiques chiffrées et accès privé (VPC/SSL obligatoire).
+Tests d'intégration (sur une **branche/base Neon de test dédiée** — le schéma est
+réinitialisé à chaque test) :
 
-Procédure de bascule prévue :
+```bash
+# définir FAKTUPRO_TEST_DATABASE_URL avec le DSN de la branche de test
+python tools/run_postgres_tests.py
+```
 
-1. Provisionner PostgreSQL managé (SSL requis, chiffrement au repos, sauvegardes
-   automatiques, utilisateur dédié à privilèges limités).
-2. Exécuter le script de migration sur une copie de la base SQLite.
-3. Adapter `faktupro/db.py` (ou introduire un adaptateur `psycopg`) et rejouer
-   toute la suite de tests sur PostgreSQL.
-4. Comparer les volumes et contrôles d'intégrité, puis basculer le trafic.
+Migration d'une base SQLite existante vers PostgreSQL :
 
-## 5. Stockage S3 privé (Lot 3)
+```bash
+python tools/migrate_sqlite_to_postgres.py \
+  --sqlite instance/faktupro.sqlite \
+  --dsn "postgresql://user:pass@host/db?sslmode=require"
+```
 
-Par défaut, les logos sont stockés dans `instance/branding/company_<id>/`.
+Puis renseigner `DATABASE_URL` (Neon pooler, `?sslmode=require`) dans l'hébergeur.
+Sauvegardes : snapshots/restauration Neon + `flask --app app backup-create`
+(dump logique chiffré, voir section 3).
+
+## 5. Stockage des logos (`local`, `db` ou S3 privé)
+
+Par défaut, les logos sont stockés dans `instance/branding/company_<id>/` (backend
+`local`, nécessite un disque persistant). Sur **Render Free** (disque éphémère),
+utilisez `STORAGE_BACKEND=db` : les logos sont stockés dans la table PostgreSQL
+`branding_files` et suivent les sauvegardes de la base.
+
 Pour activer S3 :
 
 ```env
@@ -117,11 +141,15 @@ Les logos restent servis par l'application via `/branding/logo` après contrôle
 d'authentification et d'appartenance à l'entreprise ; aucune URL publique
 permanente n'est exposée.
 
-## 6. WAF, TLS et Cloudflare (Lot 3)
+## 6. TLS, DNS et Cloudflare
 
 Voir `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example`.
-Points clés : proxy Cloudflare actif, TLS Full (strict), HSTS, WAF managé OWASP,
-rate limiting, origine restreinte aux IP Cloudflare, `PROXY_COUNT=1`,
+Sur la stack gratuite retenue (Render Free + Cloudflare DNS), le CNAME
+`faktupro` → `faktupro.onrender.com` est en **DNS only** (nuage gris) : Render
+fournit le certificat TLS et l'application applique elle-même sa limitation par IP
+(`PROXY_COUNT=1`, un seul proxy : Render). Si le proxy Cloudflare (nuage orange)
+est activé ultérieurement, passer `PROXY_COUNT=2` et activer WAF + rate limiting
+Cloudflare. Points clés : TLS Full (strict), HSTS, WAF managé OWASP, rate limiting,
 supervision de `/sante` et des webhooks de paiement.
 
 ## 7. Supervision et alertes
@@ -151,13 +179,13 @@ dans `faktupro/templates/legal/` avant mise en production.
 ## 10. Checklist de mise en production
 
 - [ ] `APP_ENV=production`, `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` définis.
-- [ ] HTTPS + HSTS via Cloudflare/Nginx, origine restreinte.
-- [ ] `SMTP_*` configurés et testés (vérification e-mail, reset, invitations).
+- [ ] `DATABASE_URL` PostgreSQL (Neon) avec `sslmode=require` ; `STORAGE_BACKEND=db` si pas de disque persistant.
+- [ ] HTTPS + HSTS (Render ou Cloudflare/Nginx), `PROXY_COUNT` adapté (1 = Render seul, 2 = Cloudflare + Render).
+- [ ] `SMTP_*` configurés et testés (Brevo `smtp-relay.brevo.com:2525`, STARTTLS=1, SSL=0 sur Render Free).
 - [ ] `REQUIRE_SUPERADMIN_2FA=1` ; `REQUIRE_ADMIN_2FA=1` après période d'accompagnement.
-- [ ] Disque persistant pour la base, les logos et les sauvegardes.
-- [ ] Sauvegardes chiffrées automatiques + copie hors site + restauration testée.
+- [ ] Sauvegardes : snapshots/restauration Neon + dump chiffré hors site (`backup-create`) + restauration testée.
 - [ ] `SENTRY_DSN` et/ou `ALERT_WEBHOOK_URL` configurés, `/sante` supervisé.
 - [ ] `pip-audit` vert, Dependabot actif.
-- [ ] WAF Cloudflare et règles de débit actives.
+- [ ] WAF Cloudflare et règles de débit actives (si proxy orange) ou limitation applicative vérifiée.
 - [ ] Documents légaux complétés et validés.
 - [ ] Test d'intrusion externe réalisé et vulnérabilités critiques corrigées.

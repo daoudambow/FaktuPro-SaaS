@@ -6,6 +6,10 @@ CREATE OR REPLACE FUNCTION faktupro_utc_now() RETURNS TEXT AS $$
     SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
 $$ LANGUAGE sql STABLE;
 
+CREATE OR REPLACE FUNCTION faktupro_round(x DOUBLE PRECISION) RETURNS BIGINT AS $$
+    SELECT CAST(ROUND(x::numeric) AS BIGINT)
+$$ LANGUAGE sql IMMUTABLE;
+
 CREATE TABLE IF NOT EXISTS plans (
     code TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -290,6 +294,15 @@ CREATE TABLE IF NOT EXISTS totp_pending (
     user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     secret TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS branding_files (
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    data BYTEA NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    PRIMARY KEY (company_id, filename)
 );
 
 CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id, is_active);

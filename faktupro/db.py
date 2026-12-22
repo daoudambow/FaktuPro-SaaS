@@ -1,7 +1,10 @@
-"""Accès base de données SQLite, schéma SaaS et migration depuis l'ancienne version."""
+"""Accès base de données : SQLite (défaut) ou PostgreSQL (DATABASE_URL)."""
 from __future__ import annotations
 
+import os
+import re
 import sqlite3
+from decimal import Decimal
 from pathlib import Path
 
 from flask import current_app, g
@@ -10,8 +13,265 @@ from .billing import ensure_subscription, seed_plans, set_subscription_period
 from .currency import CURRENCIES
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+SCHEMA_POSTGRES_PATH = Path(__file__).with_name("schema_postgres.sql")
+
+# Tables PostgreSQL possédant une colonne identité `id` (BIGSERIAL).
+PG_TABLES_WITH_ID = {
+    "users", "companies", "memberships", "subscriptions", "billing_transactions",
+    "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
+    "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
+    "user_backup_codes",
+}
 
 
+# ---------------------------------------------------------------------------
+# Couche de compatibilité PostgreSQL
+# ---------------------------------------------------------------------------
+class PgRow:
+    """Ligne PostgreSQL compatible sqlite3.Row (accès par nom et par index)."""
+
+    __slots__ = ("_columns", "_index", "_values")
+
+    def __init__(self, columns: list[str], values: tuple):
+        self._columns = columns
+        self._index = {name: i for i, name in enumerate(columns)}
+        self._values = tuple(_normalize_value(v) for v in values)
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, slice)):
+            return self._values[key]
+        try:
+            return self._values[self._index[key]]
+        except KeyError as exc:
+            raise IndexError(key) from exc
+
+    def keys(self) -> list[str]:
+        return list(self._columns)
+
+    def get(self, key, default=None):
+        index = self._index.get(key)
+        return default if index is None else self._values[index]
+
+    def __contains__(self, key) -> bool:
+        return key in self._index
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"PgRow({dict(zip(self._columns, self._values))!r})"
+
+
+def _normalize_value(value):
+    """Aligne les types PostgreSQL sur ceux de SQLite (pas de Decimal)."""
+    if isinstance(value, Decimal):
+        if value == value.to_integral_value():
+            return int(value)
+        return float(value)
+    if isinstance(value, memoryview):
+        return bytes(value)
+    return value
+
+
+def _pg_datetime_literal(modifier: str) -> str:
+    return (
+        "to_char((now() AT TIME ZONE 'UTC') + interval '"
+        + modifier.replace("'", "''")
+        + "', 'YYYY-MM-DD HH24:MI:SS')"
+    )
+
+
+def translate_sql(sql: str) -> str:
+    """Traduit le dialecte SQLite utilisé par FaktuPro vers PostgreSQL."""
+    if not sql:
+        return sql
+    out = sql
+    # Fonctions de date SQLite -> équivalents PostgreSQL (horodatages TEXT UTC).
+    out = re.sub(
+        r"datetime\(\s*'now'\s*,\s*\?\s*\)",
+        "to_char((now() AT TIME ZONE 'UTC') + (?::interval), 'YYYY-MM-DD HH24:MI:SS')",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(
+        r"datetime\(\s*'now'\s*,\s*'([^']*)'\s*\)",
+        lambda m: _pg_datetime_literal(m.group(1)),
+        out,
+        flags=re.I,
+    )
+    out = re.sub(r"datetime\(\s*'now'\s*\)", "faktupro_utc_now()", out, flags=re.I)
+    out = re.sub(
+        r"julianday\(\s*'now'\s*\)\s*-\s*julianday\(\s*([A-Za-z_][\w.]*)\s*\)",
+        r"(EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'UTC') - (\1)::timestamp)) / 86400.0)",
+        out,
+        flags=re.I,
+    )
+    # COLLATE NOCASE (ORDER BY) -> LOWER(colonne).
+    out = re.sub(r"([A-Za-z_][\w.]*)\s+COLLATE\s+NOCASE", r"LOWER(\1)", out, flags=re.I)
+    # ROUND(double precision) n'existe pas en PostgreSQL : fonction utilitaire.
+    out = re.sub(r"\bROUND\s*\(", "faktupro_round(", out, flags=re.I)
+    # LIKE SQLite est insensible à la casse -> ILIKE PostgreSQL.
+    out = re.sub(r"\bLIKE\b", "ILIKE", out, flags=re.I)
+    # INSERT OR IGNORE -> INSERT ... ON CONFLICT DO NOTHING.
+    if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", out, flags=re.I):
+        out = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", out, flags=re.I)
+        if "ON CONFLICT" not in out.upper():
+            out = out.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+    # Placeholders ? -> %s (hors littéraux) et échappement des % littéraux.
+    return _pg_placeholders(out)
+
+
+def _pg_placeholders(sql: str) -> str:
+    sql = sql.replace("%", "%%")
+    result: list[str] = []
+    in_quote = False
+    i = 0
+    length = len(sql)
+    while i < length:
+        ch = sql[i]
+        if ch == "'":
+            if in_quote and i + 1 < length and sql[i + 1] == "'":
+                result.append("''")
+                i += 2
+                continue
+            in_quote = not in_quote
+            result.append(ch)
+        elif ch == "?" and not in_quote:
+            result.append("%s")
+        else:
+            result.append(ch)
+        i += 1
+    return "".join(result)
+
+
+class PgCursor:
+    """Curseur PostgreSQL compatible avec l'API curseur sqlite3."""
+
+    def __init__(self, cursor, lastrowid=None, rows_consumed: bool = False):
+        self._cursor = cursor
+        self._lastrowid = lastrowid
+        self._rows: list[PgRow] = []
+        self._pos = 0
+        if not rows_consumed and cursor.description is not None:
+            columns = [desc.name for desc in cursor.description]
+            self._rows = [PgRow(columns, tuple(row)) for row in cursor.fetchall()]
+
+    @property
+    def lastrowid(self):
+        return self._lastrowid
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    def fetchone(self):
+        if self._pos >= len(self._rows):
+            return None
+        row = self._rows[self._pos]
+        self._pos += 1
+        return row
+
+    def fetchall(self) -> list[PgRow]:
+        rows = self._rows[self._pos:]
+        self._pos = len(self._rows)
+        return rows
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+    def close(self) -> None:
+        self._cursor.close()
+
+
+class PgConnection:
+    """Connexion PostgreSQL compatible avec l'API connexion sqlite3 utilisée par FaktuPro."""
+
+    def __init__(self, dsn: str):
+        try:
+            import psycopg
+        except ImportError as exc:  # pragma: no cover - dépend de l'environnement
+            raise RuntimeError(
+                "psycopg est requis pour DATABASE_URL : pip install -r requirements-postgres.txt"
+            ) from exc
+        self.dsn = dsn
+        # prepare_threshold=None : compatible avec le pooler Neon (PgBouncer).
+        self.raw = psycopg.connect(dsn, connect_timeout=20, prepare_threshold=None, autocommit=False)
+        self._tables_with_id: set[str] | None = None
+
+    def _has_id_column(self, table: str) -> bool:
+        if self._tables_with_id is None:
+            rows = self.raw.execute(
+                "SELECT table_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND column_name = 'id'"
+            ).fetchall()
+            self._tables_with_id = {row[0] for row in rows}
+        return table in self._tables_with_id
+
+    def _run(self, sql: str, params, many: bool = False) -> PgCursor:
+        translated = translate_sql(sql)
+        returning_id = False
+        if not many and translated.lstrip()[:6].upper() == "INSERT":
+            match = re.match(r'\s*INSERT\s+INTO\s+"?([A-Za-z_][\w]*)"?', translated, flags=re.I)
+            if (
+                match
+                and "RETURNING" not in translated.upper()
+                and match.group(1).lower() in PG_TABLES_WITH_ID
+            ):
+                translated = translated.rstrip().rstrip(";") + " RETURNING id"
+                returning_id = True
+        cursor = self.raw.cursor()
+        if many:
+            cursor.executemany(translated, list(params))
+            return PgCursor(cursor)
+        cursor.execute(translated, params if params else None)
+        lastrowid = None
+        if returning_id:
+            row = cursor.fetchone() if cursor.description is not None else None
+            lastrowid = row[0] if row else None
+        return PgCursor(cursor, lastrowid=lastrowid, rows_consumed=returning_id)
+
+    def execute(self, sql: str, params=()) -> PgCursor:
+        return self._run(sql, params)
+
+    def executemany(self, sql: str, seq_of_params) -> PgCursor:
+        return self._run(sql, seq_of_params, many=True)
+
+    def commit(self) -> None:
+        self.raw.commit()
+
+    def rollback(self) -> None:
+        self.raw.rollback()
+
+    def close(self) -> None:
+        try:
+            self.raw.close()
+        except Exception:
+            pass
+
+    def cursor(self):
+        return self.raw.cursor()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+        return False
+
+
+# ---------------------------------------------------------------------------
+# SQLite
+# ---------------------------------------------------------------------------
 def connect(path: str) -> sqlite3.Connection:
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -35,7 +295,7 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
     return row is not None
 
 
-def _seed_reference(conn: sqlite3.Connection) -> None:
+def _seed_reference(conn) -> None:
     for code, info in CURRENCIES.items():
         conn.execute(
             "INSERT INTO currencies (code, name, symbol, decimals) VALUES (?, ?, ?, ?) "
@@ -45,7 +305,7 @@ def _seed_reference(conn: sqlite3.Connection) -> None:
     seed_plans(conn)
 
 
-def _unique_slug(conn: sqlite3.Connection, base: str) -> str:
+def _unique_slug(conn, base: str) -> str:
     slug = base or "entreprise"
     candidate = slug
     suffix = 2
@@ -83,7 +343,7 @@ def _migrate_legacy(conn: sqlite3.Connection) -> bool:
     first_admin_id = None
     if "users" in existing:
         for row in conn.execute("SELECT * FROM legacy_users ORDER BY id").fetchall():
-            cur = conn.execute(
+            conn.execute(
                 "INSERT INTO users (id, name, email, password_hash, role, is_active, session_epoch, created_at, last_login) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
@@ -210,8 +470,68 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
 
-def init_db(path: str) -> None:
+def _ensure_columns_postgres(conn: PgConnection) -> None:
+    additions = {
+        "users": {
+            "is_superadmin": "INTEGER NOT NULL DEFAULT 0",
+            "email_verified_at": "TEXT",
+            "last_company_id": "BIGINT",
+            "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "totp_secret": "TEXT NOT NULL DEFAULT ''",
+            "totp_confirmed_at": "TEXT",
+            "totp_last_step": "BIGINT NOT NULL DEFAULT 0",
+        },
+        "companies": {
+            "timezone": "TEXT NOT NULL DEFAULT 'Africa/Dakar'",
+            "locale": "TEXT NOT NULL DEFAULT 'fr'",
+        },
+        "invoices": {
+            "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
+            "exchange_rate": "DOUBLE PRECISION NOT NULL DEFAULT 1",
+        },
+        "payments": {"currency_code": "TEXT NOT NULL DEFAULT 'XOF'"},
+    }
+    for table, cols in additions.items():
+        for col, ddl in cols.items():
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}")
+
+
+def _init_postgres(dsn: str, reset: bool = False) -> None:
+    import psycopg
+
+    schema = SCHEMA_POSTGRES_PATH.read_text(encoding="utf-8")
+    # Verrou consultatif transactionnel (compatible pooler Neon/PgBouncer) :
+    # deux workers Gunicorn peuvent démarrer en même temps.
+    with psycopg.connect(dsn, connect_timeout=20, autocommit=False, prepare_threshold=None) as raw:
+        raw.execute("SELECT pg_advisory_xact_lock(hashtext('faktupro_init_db'))")
+        if reset:
+            raw.execute("DROP SCHEMA IF EXISTS public CASCADE")
+            raw.execute("CREATE SCHEMA public")
+        raw.execute(schema)
+        raw.commit()
+
+    conn = PgConnection(dsn)
+    try:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('faktupro_init_db_seed'))")
+        _seed_reference(conn)
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT(version) DO NOTHING",
+            (2,),
+        )
+        _ensure_columns_postgres(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(path: str, dsn: str | None = None, reset: bool = False) -> None:
     """Crée ou migre le schéma (idempotent, ne supprime aucune donnée métier)."""
+    if dsn:
+        _init_postgres(dsn, reset=reset)
+        return
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=20)
@@ -233,9 +553,22 @@ def init_db(path: str) -> None:
         conn.close()
 
 
-def get_db() -> sqlite3.Connection:
+def database_dsn() -> str:
+    """Chaîne PostgreSQL active (vide si SQLite)."""
+    return (current_app.config.get("DATABASE_URL") or "").strip()
+
+
+def is_postgres() -> bool:
+    return bool(database_dsn())
+
+
+def get_db():
     if "db" not in g:
-        g.db = connect(current_app.config["DATABASE"])
+        dsn = database_dsn()
+        if dsn:
+            g.db = PgConnection(dsn)
+        else:
+            g.db = connect(current_app.config["DATABASE"])
     return g.db
 
 

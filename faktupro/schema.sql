@@ -282,6 +282,15 @@ CREATE TABLE IF NOT EXISTS totp_pending (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS branding_files (
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    data BLOB NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (company_id, filename)
+);
+
 CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_memberships_company ON memberships(company_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_clients_company ON clients(company_id, name COLLATE NOCASE);

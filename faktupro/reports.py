@@ -72,7 +72,7 @@ def index():
         JOIN invoices i ON i.id = ii.invoice_id AND i.company_id = ii.company_id
         LEFT JOIN products p ON p.id = ii.product_id AND p.company_id = ii.company_id
         WHERE ii.company_id = ? AND i.status IN ('sent', 'partial', 'paid')
-        GROUP BY COALESCE('p' || ii.product_id, 'd' || ii.description)
+        GROUP BY COALESCE(p.name, ii.description)
         ORDER BY total DESC LIMIT 5
         """,
         (cid,),

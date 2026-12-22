@@ -1,14 +1,17 @@
-"""Sauvegardes SQLite chiffrées (AES-GCM), rétention et restauration vérifiée."""
+"""Sauvegardes chiffrées (AES-GCM) SQLite ou PostgreSQL, rétention et restauration vérifiée."""
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import os
 import secrets
 import sqlite3
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from flask import current_app
@@ -17,6 +20,147 @@ MAGIC = b"FPBK1"
 BACKUP_SUFFIX = ".fpbackup"
 _LOCK = threading.Lock()
 _LAST_CHECK = 0.0
+
+PG_TABLES = [
+    "plans", "currencies", "users", "companies", "memberships", "settings",
+    "company_currencies", "subscriptions", "billing_transactions", "clients",
+    "products", "invoices", "invoice_items", "payments", "activity_log",
+    "auth_tokens", "invitations", "login_attempts", "email_outbox",
+    "schema_migrations", "user_sessions", "user_backup_codes", "totp_pending",
+    "branding_files",
+]
+PG_TABLES_WITH_ID = [
+    t for t in PG_TABLES
+    if t not in ("plans", "currencies", "settings", "company_currencies", "schema_migrations", "totp_pending")
+]
+PG_REQUIRED_TABLES = {"users", "companies", "invoices", "schema_migrations"}
+
+
+def _pg_dsn() -> str:
+    try:
+        return (current_app.config.get("DATABASE_URL") or "").strip()
+    except RuntimeError:
+        return ""
+
+
+def _json_safe(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"__b64__": base64.b64encode(bytes(value)).decode("ascii")}
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return value
+
+
+def _decode_value(value):
+    if isinstance(value, dict) and "__b64__" in value:
+        return base64.b64decode(value["__b64__"])
+    return value
+
+
+def _pg_dump_payload(dsn: str) -> bytes:
+    import psycopg
+
+    tables: dict[str, dict] = {}
+    with psycopg.connect(dsn, connect_timeout=20, prepare_threshold=None) as conn:
+        with conn.cursor() as cur:
+            for table in PG_TABLES:
+                cur.execute(f'SELECT * FROM "{table}"')
+                columns = [desc.name for desc in cur.description]
+                rows = [[_json_safe(v) for v in row] for row in cur.fetchall()]
+                tables[table] = {"columns": columns, "rows": rows}
+    payload = {
+        "format": "faktupro-pg-v1",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "tables": tables,
+    }
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _validate_pg_payload(blob: bytes) -> dict:
+    try:
+        payload = json.loads(blob.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Sauvegarde PostgreSQL illisible.") from exc
+    if not isinstance(payload, dict) or payload.get("format") != "faktupro-pg-v1":
+        raise ValueError("Format de sauvegarde PostgreSQL invalide.")
+    tables = payload.get("tables")
+    if not isinstance(tables, dict):
+        raise ValueError("Sauvegarde PostgreSQL incomplète.")
+    missing = PG_REQUIRED_TABLES - set(tables)
+    if missing:
+        raise ValueError("Sauvegarde incomplète : tables manquantes " + ", ".join(sorted(missing)))
+    return payload
+
+
+def _pg_restore_payload(dsn: str, payload: dict) -> None:
+    import psycopg
+
+    tables = payload["tables"]
+    ordered = [t for t in PG_TABLES if t in tables]
+    with psycopg.connect(dsn, connect_timeout=20, prepare_threshold=None) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "TRUNCATE " + ", ".join(f'"{t}"' for t in ordered) + " RESTART IDENTITY CASCADE"
+            )
+            for table in ordered:
+                info = tables[table]
+                columns = info.get("columns") or []
+                rows = info.get("rows") or []
+                if not columns:
+                    continue
+                quoted = ", ".join(f'"{c}"' for c in columns)
+                placeholders = ", ".join(["%s"] * len(columns))
+                sql = f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})'
+                values = [tuple(_decode_value(v) for v in row) for row in rows]
+                if values:
+                    cur.executemany(sql, values)
+                if table in PG_TABLES_WITH_ID and "id" in columns:
+                    cur.execute(
+                        f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                        f"COALESCE((SELECT MAX(id) FROM \"{table}\"), 0) + 1, false)"
+                    )
+        conn.commit()
+
+
+def _backup_target_dir(backup_dir: str | None = None) -> Path:
+    configured = backup_dir if backup_dir is not None else (current_app.config.get("BACKUP_DIR") or "")
+    if configured:
+        return Path(configured)
+    return Path(current_app.root_path).parent / "instance" / "backups"
+
+
+def _create_backup_postgres(backup_dir: str | None = None, key: str | None = None, keep: int | None = None) -> dict:
+    dsn = _pg_dsn()
+    if not dsn:
+        raise RuntimeError("DATABASE_URL absent : sauvegarde PostgreSQL impossible.")
+    target_dir = _backup_target_dir(backup_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if keep is None:
+        keep = int(current_app.config.get("BACKUP_KEEP", 14) or 0)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    filename = f"faktupro-{stamp}-{secrets.token_hex(3)}{BACKUP_SUFFIX}"
+    final_path = target_dir / filename
+    raw = _pg_dump_payload(dsn)
+    _validate_pg_payload(raw)
+    encrypted = encrypt_bytes(raw, key)
+    tmp_path = target_dir / f".{filename}.tmp"
+    tmp_path.write_bytes(encrypted)
+    try:
+        os.chmod(tmp_path, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp_path, final_path)
+    removed = _prune(target_dir, keep)
+    return {
+        "path": str(final_path),
+        "name": filename,
+        "size": final_path.stat().st_size,
+        "sha256": hashlib.sha256(encrypted).hexdigest(),
+        "removed": [str(item) for item in removed],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def _resolve_key_material(key: str | None = None) -> bytes:
@@ -100,7 +244,9 @@ def create_backup(
     key: str | None = None,
     keep: int | None = None,
 ) -> dict:
-    """Crée une sauvegarde cohérente et chiffrée de la base SQLite."""
+    """Crée une sauvegarde cohérente et chiffrée (SQLite ou PostgreSQL)."""
+    if _pg_dsn():
+        return _create_backup_postgres(backup_dir=backup_dir, key=key, keep=keep)
     db_path = _database_path(database_path)
     if not Path(db_path).exists():
         raise FileNotFoundError(f"Base introuvable : {db_path}")
@@ -186,7 +332,12 @@ def verify_backup(backup_file: str, key: str | None = None) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"Sauvegarde introuvable : {backup_file}")
     blob = decrypt_bytes(path.read_bytes(), key)
-    _validate_sqlite(blob)
+    if blob.startswith(b"SQLite format 3\x00"):
+        _validate_sqlite(blob)
+    elif blob.lstrip().startswith(b"{"):
+        _validate_pg_payload(blob)
+    else:
+        raise ValueError("Format de sauvegarde non reconnu.")
     return {"path": str(path), "size": len(blob), "sha256": hashlib.sha256(blob).hexdigest()}
 
 
@@ -201,6 +352,20 @@ def restore_backup(
     if not source.exists():
         raise FileNotFoundError(f"Sauvegarde introuvable : {backup_file}")
     blob = decrypt_bytes(source.read_bytes(), key)
+    if not blob.startswith(b"SQLite format 3\x00"):
+        payload = _validate_pg_payload(blob)
+        dsn = _pg_dsn()
+        if not dsn:
+            raise RuntimeError("DATABASE_URL absent : restauration PostgreSQL impossible.")
+        safety = ""
+        if safety_copy:
+            try:
+                safety_result = _create_backup_postgres(backup_dir=str(source.parent), key=key, keep=0)
+                safety = safety_result["path"]
+            except Exception:
+                safety = ""
+        _pg_restore_payload(dsn, payload)
+        return {"path": "postgresql", "source": str(source), "safety_copy": safety, "size": len(blob)}
     _validate_sqlite(blob)
     target = Path(_database_path(target_path))
     target.parent.mkdir(parents=True, exist_ok=True)

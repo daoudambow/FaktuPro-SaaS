@@ -63,6 +63,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         SECRET_KEY=secret_key,
         DATABASE=(os.environ.get("DATABASE_PATH") or "").strip()
         or str(BASE_DIR / "instance" / "faktupro.sqlite"),
+        DATABASE_URL=((os.environ.get("DATABASE_URL") or "").strip() if test_config is None else ""),
         APP_ENV=env,
         IS_PRODUCTION=is_production,
         SESSION_COOKIE_HTTPONLY=True,
@@ -85,6 +86,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     )
     if test_config:
         app.config.update(test_config)
+    app.config["DATABASE_URL"] = (app.config.get("DATABASE_URL") or "").strip()
 
     try:
         proxy_count = int(os.environ.get("PROXY_COUNT") or ("1" if is_production else "0"))
@@ -114,7 +116,17 @@ def create_app(test_config: dict | None = None) -> Flask:
         step_filter,
     )
 
-    db_module.init_db(app.config["DATABASE"])
+    db_dsn = app.config.get("DATABASE_URL") or ""
+    if is_production and not db_dsn:
+        app.logger.warning(
+            "DATABASE_URL absent en production : base SQLite locale utilisée "
+            "(disque éphémère possible sur certains hébergeurs)."
+        )
+    db_module.init_db(
+        app.config["DATABASE"],
+        dsn=db_dsn or None,
+        reset=bool(app.config.get("TESTING") and db_dsn),
+    )
     app.teardown_appcontext(db_module.close_db)
 
     # Supervision applicative (optionnelle, activée par SENTRY_DSN).
@@ -438,8 +450,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.cli.command("init-db")
     def cli_init_db():
         """Crée ou migre les tables de la base."""
-        db_module.init_db(app.config["DATABASE"])
-        click.echo(f"Base initialisée : {app.config['DATABASE']}")
+        dsn = (app.config.get("DATABASE_URL") or "").strip()
+        db_module.init_db(app.config["DATABASE"], dsn=dsn or None)
+        if dsn:
+            click.echo(f"Base PostgreSQL initialisée : {dsn.rsplit('@', 1)[-1]}")
+        else:
+            click.echo(f"Base initialisée : {app.config['DATABASE']}")
 
     @app.cli.command("backup-create")
     def cli_backup_create():
@@ -585,5 +601,23 @@ def create_app(test_config: dict | None = None) -> Flask:
             create_company_for_user(db, user_id, clean_line(company, 120) or "Mon Entreprise")
         db.commit()
         click.echo(message)
+
+    @app.cli.command("test-email")
+    @click.argument("to")
+    def cli_test_email(to):
+        """Envoie un e-mail de test via le SMTP configuré."""
+        from .emails import send_email
+
+        ok = send_email(
+            to,
+            "Test SMTP — FaktuPro",
+            "Ceci est un e-mail de test envoyé par FaktuPro. Si vous le recevez, le SMTP est opérationnel.",
+        )
+        if not ok:
+            raise click.ClickException(
+                "Envoi impossible : vérifiez SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, "
+                "SMTP_STARTTLS/SMTP_SSL et les journaux de l'application."
+            )
+        click.echo(f"E-mail de test envoyé à {to}.")
 
     return app

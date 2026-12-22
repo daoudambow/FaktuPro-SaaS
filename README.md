@@ -11,7 +11,7 @@
 - **Sécurité applicative** : CSRF, rôles, mots de passe hachés, CSP stricte, requêtes SQL paramétrées, échappement Jinja2, en-têtes HTTP stricts.
 - **Documents légaux** : modèles CGU, politique de confidentialité et DPA accessibles publiquement (à faire valider juridiquement).
 
-Application **Flask + SQLite** (cible PostgreSQL documentée), sans CDN : CSS, JS, icônes et polices sont servis localement.
+Application **Flask + SQLite/PostgreSQL** (double moteur : SQLite par défaut, PostgreSQL dès que `DATABASE_URL` est renseignée), sans CDN : CSS, JS, icônes et polices sont servis localement.
 
 ---
 
@@ -141,7 +141,9 @@ Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage.
 | `APP_ENV` | `development` ou `production` | `development` |
 | `SECRET_KEY` | Clé de signature des sessions — **obligatoire en production** | clé temporaire en développement |
 | `APP_URL` | URL publique (liens e-mail, retours de paiement) | URL de la requête |
-| `DATABASE_PATH` | Chemin du fichier SQLite | `instance/faktupro.sqlite` |
+| `DATABASE_PATH` | Chemin du fichier SQLite (si `DATABASE_URL` est vide) | `instance/faktupro.sqlite` |
+| `DATABASE_URL` | DSN PostgreSQL (`postgresql://...?sslmode=require`). Si renseignée, PostgreSQL remplace SQLite. | vide |
+| `FAKTUPRO_TEST_DATABASE_URL` | Base PostgreSQL **de test** (branche Neon dédiée) pour `tools/run_postgres_tests.py` | vide |
 | `PROXY_COUNT` | Nombre de proxys de confiance devant l'application | `0` (dev) / `1` (prod) |
 | `HOST`, `PORT`, `FLASK_DEBUG` | Serveur de développement | `127.0.0.1`, `5000`, `0` |
 | `MAIL_FROM` | Expéditeur des e-mails | `no-reply@faktupro.africa` |
@@ -161,7 +163,7 @@ Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage.
 | `AUTO_BACKUP_HOURS`, `AUTO_BACKUP_ENABLED` | Sauvegarde automatique chiffrée (heures, `0` = désactivé) | `24`, `1` |
 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | Supervision des erreurs (données personnelles désactivées) | vide, `0` |
 | `ALERT_WEBHOOK_URL` | Webhook d'alerte (erreurs 500, échec de sauvegarde) | vide |
-| `STORAGE_BACKEND`, `S3_*` | Stockage des logos : `local` ou `s3` privé (`requirements-s3.txt`) | `local` |
+| `STORAGE_BACKEND`, `S3_*` | Stockage des logos : `local`, `db` (dans PostgreSQL, recommandé sur Render Free) ou `s3` privé (`requirements-s3.txt`) | `local` |
 
 Générer une clé solide :
 
@@ -252,7 +254,7 @@ Placez l'ancienne base FaktuPro (mono-entreprise) à l'emplacement `DATABASE_PAT
 - crée un abonnement Professional et un essai de 14 jours ;
 - conserve les identifiants et mots de passe.
 
-Sauvegardez toujours la base avant une migration.
+Sauvegardez toujours la base avant une migration. Pour migrer une base SQLite existante vers PostgreSQL (Neon, Render Postgres…), utilisez `tools/migrate_sqlite_to_postgres.py` après avoir défini `DATABASE_URL` (procédure dans `docs/securite/guide-mise-en-production.md`).
 
 ---
 
@@ -267,7 +269,8 @@ Sauvegardez toujours la base avant une migration.
 | `flask --app app backup-auto` | Crée une sauvegarde si l'intervalle configuré est atteint (cron). |
 | `flask --app app backup-list` | Liste les sauvegardes disponibles. |
 | `flask --app app backup-verify <fichier>` | Déchiffre et contrôle l'intégrité d'une sauvegarde. |
-| `flask --app app backup-restore <fichier> --yes` | Restaure une sauvegarde après vérification (copie de sécurité `.before-restore`). |
+| `flask --app app backup-restore <fichier> --yes` | Restaure une sauvegarde après vérification (copie de sécurité pour SQLite ; restauration transactionnelle pour PostgreSQL). |
+| `flask --app app test-email <adresse>` | Envoie un e-mail de test via le SMTP configuré (Brevo, etc.). |
 
 Sous Windows sans activation de l'environnement virtuel : `.\.venv\Scripts\python.exe -m flask --app app <commande>`.
 
@@ -279,20 +282,20 @@ Sous Windows sans activation de l'environnement virtuel : `.\.venv\Scripts\pytho
 FaktuPro-SaaS/
 ├── app.py                     # Point d'entrée développement
 ├── wsgi.py                    # Point d'entrée WSGI
-├── requirements.txt
-├── requirements-postgres.txt # Dépendance optionnelle cible PostgreSQL
+├── requirements.txt           # Dépendances de production (dont psycopg pour PostgreSQL)
+├── requirements-postgres.txt # Alias historique de la dépendance PostgreSQL
 ├── requirements-s3.txt       # Dépendance optionnelle stockage S3 privé
 ├── .env.example
 ├── faktupro/
 │   ├── __init__.py            # Fabrique create_app, sécurité, contexte, filtres, CLI
-│   ├── db.py                  # SQLite, schéma SaaS, migration ancienne base
-│   ├── schema.sql             # Tables, index, contraintes multi-entreprises
-│   ├── schema_postgres.sql    # Schéma cible PostgreSQL 15+
+│   ├── db.py                  # Double moteur SQLite / PostgreSQL, schéma SaaS, migration ancienne base
+│   ├── schema.sql             # Tables, index, contraintes multi-entreprises (SQLite)
+│   ├── schema_postgres.sql    # Schéma PostgreSQL 15+ (utilisé quand DATABASE_URL est définie)
 │   ├── auth.py                # Setup, inscription, vérification, login, 2FA, reset, profil
 │   ├── security.py            # TOTP, codes de secours, sessions serveur, chiffrement
-│   ├── backups.py             # Sauvegardes SQLite chiffrées AES-GCM, rétention, restauration
+│   ├── backups.py             # Sauvegardes chiffrées AES-GCM (SQLite ou dump logique PostgreSQL)
 │   ├── monitoring.py          # Alertes webhook (Sentry configuré dans __init__.py)
-│   ├── storage.py             # Logos : disque local ou bucket S3 privé
+│   ├── storage.py             # Logos : disque local, PostgreSQL (backend db) ou bucket S3 privé
 │   ├── companies.py           # Entreprises, sélection, invitations
 │   ├── tenancy.py             # Memberships et entreprises actives
 │   ├── billing.py             # Formules, quotas, abonnements, transactions
@@ -310,7 +313,8 @@ FaktuPro-SaaS/
 │   ├── templates/             # Jinja2 (app, public, auth/security, legal, impression A4)
 │   └── static/                # CSS, JS, favicon
 ├── tools/
-│   └── migrate_sqlite_to_postgres.py # Migration de données SQLite → PostgreSQL
+│   ├── migrate_sqlite_to_postgres.py # Migration de données SQLite → PostgreSQL
+│   └── run_postgres_tests.py  # Tests d'intégration PostgreSQL (base de test dédiée)
 ├── deploy/
 │   └── nginx.conf.example     # Reverse proxy Nginx derrière Cloudflare
 ├── docs/securite/
@@ -320,21 +324,28 @@ FaktuPro-SaaS/
 ├── tests/
 │   ├── test_faktupro.py       # Suite historique (32 tests)
 │   ├── test_saas.py           # Isolation, devises, abonnements, auth (11 tests)
-│   └── test_security.py       # 2FA, sessions, sauvegardes, audit CSV, légales (12 tests)
-└── instance/                  # Base SQLite, logos et sauvegardes (ignorée par Git)
+│   ├── test_security.py       # 2FA, sessions, sauvegardes, audit CSV, légales (12 tests)
+│   └── test_postgres.py       # Intégration PostgreSQL (7 tests, sauté sans FAKTUPRO_TEST_DATABASE_URL)
+└── render.yaml                # Blueprint Render Free (PostgreSQL Neon, Brevo 2525, logos en base)
 ```
 
 ---
 
 ## Tests
 
-La suite utilise `unittest` et une base SQLite temporaire isolée.
+La suite utilise `unittest` : **55 tests SQLite** sur une base temporaire isolée + **7 tests d'intégration PostgreSQL** (sautés si `FAKTUPRO_TEST_DATABASE_URL` est absente).
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-**55 tests** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Starter**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe**, **console plateforme**, **politique de mot de passe**, **honeypot et limitation d'inscription**, **portes de vérification e-mail**, **2FA TOTP + anti-rejeu + codes de secours**, **timeout et révocation de sessions**, **export CSV du journal d'audit**, **sauvegarde chiffrée + rotation + restauration**, **stockage local des logos** et **pages légales / sonde `/sante`**.
+Tests PostgreSQL (sur une **branche/base Neon de test dédiée**, jamais la production — le schéma est réinitialisé) :
+
+```bash
+python tools/run_postgres_tests.py
+```
+
+**55 tests SQLite** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Starter**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe**, **console plateforme**, **politique de mot de passe**, **honeypot et limitation d'inscription**, **portes de vérification e-mail**, **2FA TOTP + anti-rejeu + codes de secours**, **timeout et révocation de sessions**, **export CSV du journal d'audit**, **sauvegarde chiffrée + rotation + restauration**, **stockage local des logos** et **pages légales / sonde `/sante`**. Les **7 tests PostgreSQL** rejouent inscription, facturation/paiements/recherche/rapports, sessions/date SQL, sauvegarde/restauration chiffrée, logos en base (`STORAGE_BACKEND=db`), produits/admin/abonnement/invitation/seed, 2FA/reset/sessions.
 
 La CI GitHub Actions (`.github/workflows/tests.yml`) exécute `compileall`, `pip-audit -r requirements.txt` et la suite complète ; Dependabot surveille les dépendances pip, GitHub Actions et Docker.
 
@@ -359,13 +370,13 @@ La CI GitHub Actions (`.github/workflows/tests.yml`) exécute `compileall`, `pip
 - **Documents légaux** : modèles CGU `/conditions-utilisation`, confidentialité `/confidentialite`, DPA `/dpa`.
 
 Guide complet : [`docs/securite/production.md`](docs/securite/production.md).
-Guide pas-à-pas de mise en production (SMTP `contact@watextelecom.com`, Render, Cloudflare, sauvegardes, S3, PostgreSQL, paiements, légal, pentest) : [`docs/securite/guide-mise-en-production.md`](docs/securite/guide-mise-en-production.md).
+Guide pas-à-pas de mise en production (Neon PostgreSQL, Render Free, Brevo port 2525, Cloudflare DNS, sauvegardes, paiements, légal, pentest) : [`docs/securite/guide-mise-en-production.md`](docs/securite/guide-mise-en-production.md).
 
 ---
 
 ## Sauvegarde et déploiement
 
-Toutes les données tiennent dans un fichier SQLite (`instance/faktupro.sqlite` ou `DATABASE_PATH`). Les sauvegardes sont **chiffrées automatiquement** (AES-256-GCM, API `sqlite3.backup()`, compatible WAL) toutes les `AUTO_BACKUP_HOURS` heures dans `BACKUP_DIR`, avec `BACKUP_KEEP` sauvegardes conservées.
+Avec **PostgreSQL** (`DATABASE_URL`, recommandé en production), les données sont chez l'hébergeur managé (Neon, Render Postgres…). Les sauvegardes applicatives sont des **dumps logiques chiffrés AES-256-GCM** (`flask --app app backup-create`, validation et restauration incluses). Avec **SQLite** (développement ou petit déploiement avec disque persistant), les données tiennent dans `instance/faktupro.sqlite` ou `DATABASE_PATH` et les sauvegardes utilisent `sqlite3.backup()` avant chiffrement, toutes les `AUTO_BACKUP_HOURS` heures dans `BACKUP_DIR`, avec `BACKUP_KEEP` sauvegardes conservées.
 
 ```bash
 flask --app app backup-create
@@ -376,14 +387,16 @@ flask --app app backup-restore instance/backups/faktupro-XXXX.fpbackup --yes
 
 > **Conservez `BACKUP_ENCRYPTION_KEY` hors du serveur** (coffre-fort de secrets) : sans elle, les sauvegardes sont irrécupérables. Copiez aussi les sauvegardes hors site et testez la restauration trimestriellement.
 
-### Déploiement recommandé
+### Déploiement recommandé (stack 100 % gratuite)
 
-- **Hébergement** : Render, Railway ou Fly.io avec un **disque persistant** monté pour `instance/` (base, logos et sauvegardes).
-- **HTTPS obligatoire** en production, `APP_ENV=production`, `SECRET_KEY`/`ENCRYPTION_KEY`/`BACKUP_ENCRYPTION_KEY` forts, `APP_URL` public.
-- **Sauvegardes** : déclenchement applicatif + cron `backup-auto`, copie hors site chiffrée.
-- **Stockage des logos** : disque persistant par défaut ; `STORAGE_BACKEND=s3` avec bucket privé (Block Public Access, SSE, IAM minimal) pour un déploiement multi-instances (`requirements-s3.txt`).
-- **PostgreSQL (Lot 3)** : schéma cible `faktupro/schema_postgres.sql`, script `tools/migrate_sqlite_to_postgres.py` et procédure de bascule dans `docs/securite/production.md`. L'adaptateur d'exécution PostgreSQL reste à valider sur une instance de test ; le runtime actuel est SQLite.
-- **WAF / TLS** : configuration Cloudflare et Nginx fournie dans `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example` (validation externe requise avec le domaine).
+- **Hébergement** : **Render Free** (service web Python, sans disque persistant) + **Neon Free** (PostgreSQL managé, `DATABASE_URL` avec `sslmode=require`, endpoint pooler).
+- **E-mails** : **Brevo Free** (300 e-mails/jour), `SMTP_HOST=smtp-relay.brevo.com`, **`SMTP_PORT=2525`** avec `SMTP_STARTTLS=1`, `SMTP_SSL=0` (les ports 25, 465 et 587 sont bloqués sur Render Free). Domaine `watextelecom.com` authentifié dans Brevo (SPF unique fusionné avec `include:spf.brevo.com`, DKIM, DMARC).
+- **HTTPS / DNS** : **Cloudflare** gère le DNS ; CNAME `faktupro` → `faktupro.onrender.com` en **DNS only** (nuage gris) pour préserver la limitation par IP, certificat TLS fourni par Render. `PROXY_COUNT=1`.
+- **Configuration** : `APP_ENV=production`, `SECRET_KEY`/`ENCRYPTION_KEY`/`BACKUP_ENCRYPTION_KEY` forts et sauvegardés dans un coffre-fort, `APP_URL=https://faktupro.watextelecom.com`, `STORAGE_BACKEND=db` (logos dans PostgreSQL), `AUTO_BACKUP_ENABLED=0` (disque Render Free éphémère), sauvegardes via snapshots/restauration Neon + `backup-create` local hors site.
+- **Sauvegardes** : snapshots/restauration ponctuelle Neon Free + dump logique chiffré `flask --app app backup-create` depuis un poste local pointant vers Neon (avec la même `BACKUP_ENCRYPTION_KEY`), copié hors site.
+- **Stockage des logos** : `STORAGE_BACKEND=db` sur Render Free ; `local` si disque persistant ; `s3` avec bucket privé (Block Public Access, SSE, IAM minimal) pour un déploiement multi-instances (`requirements-s3.txt`).
+- **PostgreSQL** : double moteur dans `faktupro/db.py` (`psycopg`), schéma `faktupro/schema_postgres.sql`, migration `tools/migrate_sqlite_to_postgres.py`, tests `tests/test_postgres.py`.
+- **WAF / TLS** : configuration Cloudflare et Nginx fournie dans `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example` (si le proxy Cloudflare orange est activé, passer `PROXY_COUNT=2`).
 - **Test d'intrusion externe** : cahier des charges et checklist dans `docs/securite/pentest-checklist.md` — **à réaliser par un prestataire indépendant avant commercialisation**.
 - **Documents légaux** : compléter les modèles (`[raison sociale]`, contacts, juridiction, sous-traitants) et les faire valider par un juriste.
 
@@ -401,3 +414,6 @@ flask --app app backup-restore instance/backups/faktupro-XXXX.fpbackup --yes
 | Paiement d'abonnement bloqué | En mode `manual`, validez la transaction depuis `/plateforme`. |
 | Accès refusé à une entreprise | L'utilisateur n'a pas de membership actif pour cette entreprise. |
 | Base SQLite verrouillée sous Windows | Arrêtez le serveur avant de copier / supprimer le fichier. |
+| `psycopg est requis pour DATABASE_URL` | Installez les dépendances : `pip install -r requirements.txt`. |
+| Connexion Neon refusée | Vérifiez `?sslmode=require` et utilisez l'endpoint `-pooler` de Neon. |
+| E-mails Brevo non reçus sur Render Free | Utilisez `SMTP_PORT=2525` (`SMTP_STARTTLS=1`, `SMTP_SSL=0`) : 25/465/587 sont bloqués. |

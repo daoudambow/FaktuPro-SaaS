@@ -1,11 +1,14 @@
 services:
   - type: web
     name: faktupro
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    plan: starter
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --workers 2 --bind 0.0.0.0:$PORT wsgi:app
     healthCheckPath: /sante
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
       - key: APP_ENV
         value: production
       - key: SECRET_KEY
@@ -16,8 +19,8 @@ services:
         generateValue: true
       - key: APP_URL
         sync: false
-      - key: DATABASE_PATH
-        value: /app/instance/faktupro.sqlite
+      - key: DATABASE_URL
+        sync: false
       - key: PROXY_COUNT
         value: "1"
       - key: SESSION_IDLE_MINUTES
@@ -27,13 +30,11 @@ services:
       - key: REQUIRE_ADMIN_2FA
         value: "0"
       - key: AUTO_BACKUP_ENABLED
-        value: "1"
-      - key: AUTO_BACKUP_HOURS
-        value: "24"
+        value: "0"
       - key: BACKUP_KEEP
         value: "14"
       - key: STORAGE_BACKEND
-        value: local
+        value: db
       - key: SENTRY_DSN
         sync: false
       - key: ALERT_WEBHOOK_URL
@@ -43,9 +44,9 @@ services:
       - key: MAIL_FROM
         sync: false
       - key: SMTP_HOST
-        sync: false
+        value: smtp-relay.brevo.com
       - key: SMTP_PORT
-        value: "587"
+        value: "2525"
       - key: SMTP_USER
         sync: false
       - key: SMTP_PASSWORD
@@ -54,7 +55,3 @@ services:
         value: "1"
       - key: SMTP_SSL
         value: "0"
-    disk:
-      name: faktupro-data
-      mountPath: /app/instance
-      sizeGB: 1

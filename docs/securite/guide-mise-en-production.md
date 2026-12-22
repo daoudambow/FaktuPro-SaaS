@@ -1,130 +1,143 @@
-# Guide pas-à-pas — mise en production de FaktuPro
+# Guide pas-à-pas — mise en production de FaktuPro (stack 100 % gratuite)
 
-Ce guide part du principe que l'adresse professionnelle **`contact@watextelecom.com`**
-est déjà créée et fonctionne pour recevoir/envoyer des e-mails. Il détaille chaque
-étape, dans l'ordre, avec les commandes et les valeurs à saisir.
+Ce guide décrit la mise en production réelle de FaktuPro avec la stack gratuite retenue :
 
-> **Principe d'or** : ne jamais mettre de mot de passe, clé API ou secret dans Git
-> ni dans un message. Tout va dans le gestionnaire de secrets de l'hébergeur et dans
-> un coffre-fort de mots de passe (Bitwarden, 1Password, KeePass…).
+| Brique | Service | Rôle | Limites du plan gratuit |
+| --- | --- | --- | --- |
+| Application | **Render Free** (service web Python, `render.yaml`) | Héberge Flask/Gunicorn | 750 h/mois mutualisées, mise en veille après 15 min d'inactivité, 512 Mo RAM, disque éphémère, ports SMTP 25/465/587 bloqués |
+| Base de données | **Neon Free** (projet `faktupro`, base `neondb`, endpoint pooler, région `eu-central-1`) | PostgreSQL managé | 1 Go de stockage, 100 CU-h/mois, scale-to-zero après 5 min, restauration ponctuelle 6 h |
+| E-mails | **Brevo Free** | SMTP transactionnel | 300 e-mails/jour ; `smtp-relay.brevo.com` ports 587/465/**2525** |
+| DNS | **Cloudflare** (zone `watextelecom.com`) | DNS + réception e-mail (MX Email Routing) | Gratuit |
+
+URL cible : **`https://faktupro.watextelecom.com`** (sous-domaine de `watextelecom.com`).
+
+> **Principe d'or** : ne jamais mettre de mot de passe, clé API, DSN ou secret dans Git
+> ni dans un message. Tout va dans `.env` local (ignoré par Git), dans les variables
+> d'environnement Render et dans un coffre-fort de mots de passe (Bitwarden, 1Password,
+> KeePass…). Ne colle jamais un secret dans le chat.
 
 ---
 
 ## 0. Ordre recommandé
 
-1. Choisir l'URL publique (sous-domaine ou domaine dédié).
-2. Obtenir les accès SMTP de `contact@watextelecom.com` et configurer SPF/DKIM/DMARC.
-3. Générer et conserver les 3 clés secrètes.
-4. Déployer sur un hébergement avec disque persistant (Render recommandé).
-5. Mettre Cloudflare devant (DNS, HTTPS, WAF).
-6. Créer le compte superadmin via `/setup` et activer la 2FA.
-7. Vérifier les sauvegardes chiffrées et tester une restauration.
-8. (Option) Activer le stockage S3 privé des logos.
-9. (Plus tard) Basculer vers PostgreSQL.
-10. Ouvrir un compte marchand et brancher les paiements réels.
-11. Compléter et faire valider les documents légaux.
-12. Configurer la supervision (`/sante`, Sentry/webhook).
-13. Faire réaliser le test d'intrusion externe.
-14. Recette finale et mise en ligne commerciale.
+1. Authentifier `watextelecom.com` dans Brevo (SPF/DKIM/DMARC) et créer la clé SMTP.
+2. Vérifier les secrets locaux et générer/copier les 3 clés de production.
+3. Pousser le dépôt sur GitHub privé (`.env` exclu).
+4. Déployer sur Render Free via le Blueprint `render.yaml` (Neon + Brevo 2525 + logos en base).
+5. Ajouter le domaine personnalisé Render et le CNAME Cloudflare (DNS only).
+6. Ouvrir `/setup` immédiatement, créer le superadmin et activer la 2FA.
+7. Tester de bout en bout (e-mail Brevo, facture, logo, sauvegarde).
+8. Mettre en place les sauvegardes hors site (Neon + `backup-create` local).
+9. Plus tard : paiements réels, validation juridique, supervision, test d'intrusion.
 
 ---
 
-## 1. Choisir l'URL publique
+## 1. État des lieux et prérequis
 
-Deux options :
+### 1.1 Ce qui est déjà prêt
 
-- **Option simple** : `https://faktupro.watextelecom.com`
-  (sous-domaine de `watextelecom.com`, rien à acheter).
-- **Option marque** : acheter `faktupro.africa` (ou `.com`/`.sn`) et pointer vers
-  l'hébergement.
+- Projet Neon **`faktupro`** créé, base vide `neondb`, PostgreSQL 18.7, endpoint **pooled** (`-pooler`), région `eu-central-1`.
+- `DATABASE_URL` renseignée dans le `.env` local (Neon, avec `?sslmode=require`).
+- `psycopg[binary]` ajouté à `requirements.txt` ; le runtime `faktupro/db.py` bascule automatiquement sur PostgreSQL dès que `DATABASE_URL` est définie (sinon SQLite).
+- `faktupro/schema_postgres.sql` appliqué automatiquement au démarrage (`init_db`), avec verrou consultatif pour les workers Gunicorn.
+- `render.yaml` prêt pour Render **Free** : runtime Python, sans disque, `STORAGE_BACKEND=db`, `SMTP_PORT=2525`, `APP_ENV=production`.
+- Sauvegardes : dump logique PostgreSQL chiffré AES-256-GCM (`flask --app app backup-create`) + validation/restauration.
+- Logos : backend `db` (table `branding_files`) pour survivre au disque éphémère de Render Free.
+- Tests : 55 tests SQLite + 7 tests d'intégration PostgreSQL validés.
 
-Dans la suite, on utilise `https://faktupro.watextelecom.com` comme exemple.
-Remplace par ton URL réelle partout où elle apparaît.
+### 1.2 À faire par toi (hors code)
 
-Vérifier que `watextelecom.com` est bien sous ton contrôle :
+- Brevo : authentification du domaine `watextelecom.com` + clé SMTP.
+- GitHub : dépôt privé et `git push`.
+- Render : création du Blueprint et saisie des variables `sync: false`.
+- Cloudflare : CNAME `faktupro` en DNS only.
+- Création du superadmin via `/setup` et activation 2FA.
 
-```powershell
-Resolve-DnsName watextelecom.com -Type MX
-Resolve-DnsName watextelecom.com -Type NS
-```
+### 1.3 Vérifier le `.env` local (sans afficher les valeurs)
 
----
-
-## 2. Configurer l'e-mail `contact@watextelecom.com`
-
-Avoir l'adresse ne suffit pas : l'application a besoin d'un **serveur SMTP** pour
-envoyer les e-mails de vérification, réinitialisation, invitations et alertes.
-
-### 2.1 Identifier le fournisseur de messagerie
-
-La commande `Resolve-DnsName watextelecom.com -Type MX` indique le fournisseur :
-
-| MX renvoyé | Fournisseur probable | Serveur SMTP | Port | SSL / STARTTLS |
-| --- | --- | --- | --- | --- |
-| `aspmx.l.google.com` | Google Workspace | `smtp.gmail.com` | 587 | STARTTLS=1, SSL=0 |
-| `*.mail.protection.outlook.com` | Microsoft 365 | `smtp.office365.com` | 587 | STARTTLS=1, SSL=0 |
-| `mx*.ovh.net` | OVH | `ssl0.ovh.net` | 465 | SSL=1, STARTTLS=0 |
-| `mail.watextelecom.com` | cPanel / hébergement mutualisé | `mail.watextelecom.com` | 465 | SSL=1, STARTTLS=0 |
-| `smtp.zoho.com` | Zoho Mail | `smtp.zoho.com` | 587 | STARTTLS=1, SSL=0 |
-
-### 2.2 Créer un mot de passe d'application SMTP
-
-- **Google Workspace** : compte `contact@watextelecom.com` → Sécurité → Validation
-  en deux étapes → Mots de passe des applications → créer « FaktuPro SMTP ».
-  Utiliser ce mot de passe de 16 caractères, pas le mot de passe du compte.
-- **Microsoft 365** : activer SMTP AUTH pour la boîte (centre d'administration
-  Exchange → Boîtes aux lettres → SMTP AUTH activé) et créer un mot de passe
-  d'application si la MFA est active.
-- **OVH / cPanel / Zoho** : créer un mot de passe dédié à l'application (ou utiliser
-  le mot de passe de la boîte, stocké uniquement dans le gestionnaire de secrets).
-
-### 2.3 Renseigner les variables d'environnement
-
-Dans l'hébergeur (pas dans Git) :
+Le `.env` local doit contenir (valeurs jamais affichées ni commitées) :
 
 ```env
+APP_ENV=development
+SECRET_KEY=...
+APP_URL=https://faktupro.watextelecom.com
+DATABASE_PATH=
+DATABASE_URL=postgresql://...neon.tech/neondb?sslmode=require
+PROXY_COUNT=0
 MAIL_FROM=contact@watextelecom.com
-SMTP_HOST=smtp.gmail.com          # adapter selon le tableau ci-dessus
-SMTP_PORT=587
-SMTP_USER=contact@watextelecom.com
-SMTP_PASSWORD=le-mot-de-passe-application
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=2525
+SMTP_USER=...
+SMTP_PASSWORD=...
 SMTP_STARTTLS=1
 SMTP_SSL=0
 ```
 
-### 2.4 Configurer SPF, DKIM et DMARC (délivrabilité)
-
-Sans ces enregistrements DNS, les e-mails partent souvent en spam.
-
-1. **SPF** — un seul enregistrement TXT sur `watextelecom.com` :
-   - Google Workspace : `v=spf1 include:_spf.google.com ~all`
-   - Microsoft 365 : `v=spf1 include:spf.protection.outlook.com ~all`
-   - OVH : `v=spf1 include:mx.ovh.com ~all`
-   - cPanel : utiliser la valeur fournie par l'hébergeur (`include:` du serveur).
-2. **DKIM** — récupérer la clé fournie par le fournisseur et créer l'enregistrement
-   TXT/CNAME indiqué (ex. `google._domainkey`, `default._domainkey`, `selector1._domainkey`).
-3. **DMARC** — créer un TXT `_dmarc.watextelecom.com` :
-   `v=DMARC1; p=none; rua=mailto:contact@watextelecom.com`
-   Passer à `p=quarantine` puis `p=reject` après quelques semaines si tout est propre.
-
-Attendre la propagation DNS (15 min à 24 h), puis tester depuis l'application :
-inscription d'un compte de test → l'e-mail de vérification doit arriver dans la boîte
-`contact@watextelecom.com` ou une boîte de test.
-
-> Sans SMTP configuré, les e-mails restent dans la table `email_outbox` (pratique en
-> développement, inutilisable en production).
+> En local, `DATABASE_URL` pointe vers Neon `faktupro` : l'application locale et les
+> commandes CLI (`create-admin`, `backup-create`, `test-email`) travaillent donc sur
+> cette base. Pour développer sur SQLite, laisse `DATABASE_URL=` vide.
+> Ne mets **jamais** `DATABASE_URL` de production dans `FAKTUPRO_TEST_DATABASE_URL`
+> (les tests PostgreSQL réinitialisent le schéma) : crée une branche Neon dédiée aux tests.
 
 ---
 
-## 3. Générer et conserver les secrets
+## 2. Brevo : domaine, DNS et SMTP (port 2525)
 
-Exécuter trois fois (une clé différente à chaque fois) :
+La réception e-mail de `contact@watextelecom.com` reste assurée par **Cloudflare Email
+Routing** (MX). L'envoi transactionnel de FaktuPro passe par **Brevo**.
 
-```bash
-python -c "import secrets; print(secrets.token_hex(32))"
+### 2.1 Authentifier le domaine `watextelecom.com` dans Brevo
+
+1. Brevo → **Senders, Domains & Dedicated IPs** → **Domains** → **Add a domain** → `watextelecom.com`.
+2. Brevo affiche les enregistrements DNS à créer dans **Cloudflare → DNS → Records**
+   (zone `watextelecom.com`, TTL Auto, proxy non applicable aux TXT) :
+   - **Code de vérification Brevo** : TXT (nom et valeur exacts affichés par Brevo, souvent `brevo-code`).
+   - **DKIM** : TXT (nom et valeur exacts affichés par Brevo, ex. `mail._domainkey`).
+   - **SPF** : **un seul** enregistrement TXT SPF sur `watextelecom.com`.
+     Si un SPF existe déjà (par ex. pour Cloudflare Email Routing ou un autre fournisseur),
+     **fusionne** les mécanismes dans ce même enregistrement au lieu d'en créer un second :
+     ```text
+     v=spf1 include:_spf.mx.cloudflare.net include:spf.brevo.com ~all
+     ```
+     (adapte la partie existante à ton SPF actuel ; Brevo exige `include:spf.brevo.com`).
+   - **DMARC** : TXT `_dmarc` :
+     ```text
+     v=DMARC1; p=none; rua=mailto:contact@watextelecom.com
+     ```
+     Passer à `p=quarantine` puis `p=reject` après quelques semaines si tout est propre.
+3. Dans Brevo, cliquer sur **Verify / Authenticate** après propagation DNS (15 min à 24 h).
+   Le domaine doit apparaître **Authenticated**.
+4. Ne pas toucher aux enregistrements MX de Cloudflare Email Routing (réception uniquement).
+
+### 2.2 Créer la clé SMTP Brevo
+
+1. Brevo → **SMTP & API** → onglet **SMTP** → **Generate a new SMTP key**
+   (nom : `FaktuPro Render`). Copie la clé dans le gestionnaire de secrets.
+2. Note le **login SMTP** affiché (généralement `xxxxxx@smtp-brevo.com`) et le serveur :
+   - Hôte : `smtp-relay.brevo.com`
+   - Port : **`2525`** (obligatoire sur Render Free : 25, 465 et 587 sont bloqués)
+   - Chiffrement : **STARTTLS** (`SMTP_STARTTLS=1`, `SMTP_SSL=0`)
+   - Expéditeur validé : `contact@watextelecom.com` (ou une adresse du domaine authentifié)
+
+### 2.3 Tester l'envoi depuis le poste local
+
+Renseigne `SMTP_USER` / `SMTP_PASSWORD` dans le `.env` local, puis :
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app test-email contact@watextelecom.com
 ```
 
-Créer dans un coffre-fort de mots de passe :
+Vérifie la réception (et les logs **Transactional → Logs** dans Brevo). Cette commande
+insère aussi une ligne dans `email_outbox` sur Neon ; sans gravité.
+
+> Sans SMTP configuré, les e-mails restent dans la table `email_outbox` (pratique en
+> développement, inutilisable en production). Brevo Free est limité à **300 e-mails/jour**.
+
+---
+
+## 3. Secrets de production
+
+`render.yaml` demande à Render de générer automatiquement trois secrets :
 
 | Variable | Rôle | Attention |
 | --- | --- | --- |
@@ -132,243 +145,225 @@ Créer dans un coffre-fort de mots de passe :
 | `ENCRYPTION_KEY` | Chiffrement des secrets 2FA au repos | La changer rend les 2FA existantes illisibles |
 | `BACKUP_ENCRYPTION_KEY` | Chiffrement AES-256-GCM des sauvegardes | **Sans elle, les sauvegardes sont irrécupérables** |
 
-Copier aussi ces valeurs dans les variables d'environnement de l'hébergeur.
-Ne jamais les committer.
+Après la création du service Render (étape 5), ouvre **Environment**, copie ces trois
+valeurs dans ton coffre-fort de mots de passe (elles ne sont plus affichées en clair
+ensuite). Tu peux aussi les générer toi-même avec :
+
+```powershell
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+```
+
+et les saisir manuellement dans Render (en remplaçant les valeurs générées).
+
+Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local la
+**même** `BACKUP_ENCRYPTION_KEY` que Render (ne la mets pas dans Git).
 
 ---
 
-## 4. Déployer l'application
+## 4. GitHub (dépôt privé)
 
-### Option A — Render (recommandé pour démarrer)
+1. Créer un dépôt **privé** sur GitHub (par ex. `FaktuPro-SaaS`).
+2. Vérifier que `.env` n'est pas suivi :
+   ```powershell
+   git check-ignore .env
+   ```
+   La commande doit afficher `.env`.
+3. Vérifier l'état et pousser la branche `master` :
+   ```powershell
+   git status
+   git log --oneline -5
+   git remote -v
+   git push -u origin master
+   ```
+   Si aucun remote n'existe :
+   ```powershell
+   git remote add origin https://github.com/<compte>/<depot-prive>.git
+   git push -u origin master
+   ```
 
-1. Pousser le dépôt sur un dépôt **GitHub privé**.
-2. Render → **New** → **Blueprint** → sélectionner le dépôt : `render.yaml` est détecté.
-3. Vérifier le service web et le **disque persistant** monté sur `/app/instance`
-   (1 Go minimum : base SQLite, logos, sauvegardes).
-4. Dans **Environment**, saisir :
-
-```env
-APP_ENV=production
-SECRET_KEY=<clé-1>
-ENCRYPTION_KEY=<clé-2>
-BACKUP_ENCRYPTION_KEY=<clé-3>
-APP_URL=https://faktupro.watextelecom.com
-DATABASE_PATH=/app/instance/faktupro.sqlite
-PROXY_COUNT=1
-SESSION_IDLE_MINUTES=120
-REQUIRE_SUPERADMIN_2FA=1
-REQUIRE_ADMIN_2FA=0
-AUTO_BACKUP_ENABLED=1
-AUTO_BACKUP_HOURS=24
-BACKUP_KEEP=14
-MAIL_FROM=contact@watextelecom.com
-SMTP_HOST=...
-SMTP_PORT=587
-SMTP_USER=contact@watextelecom.com
-SMTP_PASSWORD=...
-SMTP_STARTTLS=1
-SMTP_SSL=0
-PAYMENT_PROVIDER=manual
-STORAGE_BACKEND=local
-SENTRY_DSN=
-ALERT_WEBHOOK_URL=
-```
-
-5. Déployer, puis ouvrir `https://<service>.onrender.com/sante` : la réponse doit être
-   `{"status":"ok","database":"ok"}`.
-6. **Custom Domain** → ajouter `faktupro.watextelecom.com` (Render fournit la cible
-   DNS à créer dans Cloudflare, étape 5).
-
-### Option B — VPS Linux (Ubuntu 24.04) avec Docker/Nginx
-
-```bash
-sudo apt update && sudo apt install -y python3-venv python3-pip nginx git
-sudo mkdir -p /app && sudo chown $USER:$USER /app
-git clone <dépôt-privé> /app/faktupro
-cd /app/faktupro
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cp .env.example .env && nano .env   # renseigner les variables de la section 4A
-mkdir -p /app/faktupro/instance
-.venv/bin/flask --app app init-db
-```
-
-Service systemd `/etc/systemd/system/faktupro.service` :
-
-```ini
-[Unit]
-Description=FaktuPro
-After=network.target
-
-[Service]
-User=www-data
-WorkingDirectory=/app/faktupro
-EnvironmentFile=/app/faktupro/.env
-ExecStart=/app/faktupro/.venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 wsgi:app
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-sudo systemctl daemon-reload && sudo systemctl enable --now faktupro
-```
-
-Installer ensuite `deploy/nginx.conf.example` dans `/etc/nginx/sites-available/faktupro`
-(adapter `server_name` et certificats), puis `nginx -t && systemctl reload nginx`.
-Le dossier `/app/faktupro/instance` doit être sauvegardé (disque persistant ou snapshot
-du VPS).
+> Ne jamais forcer l'ajout de `.env`, `.venv/`, `instance/` ou d'un fichier `.fpbackup`.
 
 ---
 
-## 5. Cloudflare : DNS, HTTPS et WAF
+## 5. Render Free : déploiement du Blueprint
 
-1. Créer un compte Cloudflare → **Add a site** → `watextelecom.com`.
-2. Chez le registrar, remplacer les nameservers par les deux fournis par Cloudflare.
-3. DNS → ajouter l'enregistrement pour `faktupro` :
-   - Render : `CNAME` `faktupro` → la cible fournie par Render, proxy **activé** (nuage orange).
-   - VPS : `A` `faktupro` → IP du serveur, proxy **activé**.
-4. SSL/TLS → **Full (strict)** (attendre que le certificat Render ou le certificat
-   d'origine Cloudflare soit actif). Activer **Always Use HTTPS** et **HSTS**.
-5. Minimum TLS 1.2, TLS 1.3 activé.
-6. **WAF** : activer les Managed Rules (OWASP), Bot Fight Mode.
-7. Règles personnalisées : bloquer `/.env`, `/.git`, `/instance/`, `*.sqlite`, `*.sql`,
-   `*.fpbackup` ; rate limiting sur `/login`, `/login/2fa`, `/inscription`.
-8. VPS uniquement : autoriser le port 443 **uniquement aux IP Cloudflare** dans le
-   pare-feu du fournisseur, et utiliser `deploy/nginx.conf.example` qui restaure l'IP
-   réelle (`CF-Connecting-IP` + `PROXY_COUNT=1`).
-9. Ne jamais mettre `/abonnement/webhook/*` derrière un challenge Turnstile.
-10. Détail complet : `docs/securite/cloudflare-waf.md`.
+1. Render → **New** → **Blueprint** → sélectionner le dépôt GitHub privé.
+   Render détecte `render.yaml` et propose le service web **`faktupro`** :
+   - Runtime : Python (`PYTHON_VERSION=3.12.7`)
+   - Plan : **Free**
+   - Build : `pip install -r requirements.txt`
+   - Start : `gunicorn --workers 2 --bind 0.0.0.0:$PORT wsgi:app`
+   - Health check : `/sante`
+   - **Aucun disque persistant** (inutile sur Render Free, éphémère)
+2. Renseigner les variables marquées `sync: false` :
 
-Vérifier : `https://faktupro.watextelecom.com/sante` répond `ok`, le cadenas HTTPS est
-présent, et une requête directe à l'origine (si VPS) est refusée.
+| Variable | Valeur à saisir |
+| --- | --- |
+| `APP_URL` | `https://faktupro.watextelecom.com` |
+| `DATABASE_URL` | DSN **pooled** Neon `faktupro` (`postgresql://...-pooler...neon.tech/neondb?sslmode=require`) — copier depuis `.env` |
+| `MAIL_FROM` | `contact@watextelecom.com` |
+| `SMTP_USER` | login SMTP Brevo (`xxxxxx@smtp-brevo.com`) |
+| `SMTP_PASSWORD` | clé SMTP Brevo |
+| `SENTRY_DSN` | laisser vide (ou DSN Sentry plus tard) |
+| `ALERT_WEBHOOK_URL` | laisser vide (ou webhook plus tard) |
+
+   Variables déjà fixées par `render.yaml` :
+   ```env
+   APP_ENV=production
+   SECRET_KEY=<généré par Render>
+   ENCRYPTION_KEY=<généré par Render>
+   BACKUP_ENCRYPTION_KEY=<généré par Render>
+   PROXY_COUNT=1
+   SESSION_IDLE_MINUTES=120
+   REQUIRE_SUPERADMIN_2FA=1
+   REQUIRE_ADMIN_2FA=0
+   AUTO_BACKUP_ENABLED=0
+   BACKUP_KEEP=14
+   STORAGE_BACKEND=db
+   PAYMENT_PROVIDER=manual
+   SMTP_HOST=smtp-relay.brevo.com
+   SMTP_PORT=2525
+   SMTP_STARTTLS=1
+   SMTP_SSL=0
+   ```
+3. **Apply / Deploy**. Au démarrage, `init_db` crée les 24 tables PostgreSQL, les 39 devises et les 3 formules sur Neon (base vide). Les deux workers Gunicorn sont sérialisés par un verrou consultatif PostgreSQL.
+4. Suivre les logs de build et de démarrage. Puis ouvrir :
+   ```text
+   https://faktupro.onrender.com/sante
+   ```
+   Réponse attendue : `{"status":"ok","database":"ok"}`.
+   > Render Free met le service en veille après 15 min d'inactivité : la première requête peut prendre 30 à 60 s (cold start).
+5. Copier `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` dans le coffre-fort (étape 3).
 
 ---
 
-## 6. Première connexion et sécurisation du compte
+## 6. Domaine personnalisé et Cloudflare DNS
 
-1. Ouvrir `https://faktupro.watextelecom.com/setup`.
-2. Créer le compte superadmin (nom, e-mail, mot de passe 12+ caractères, entreprise).
-3. Aller sur **Sécurité du compte** (`/profil/securite`) → activer la 2FA →
-   scanner le QR code → confirmer avec un code à 6 chiffres.
+1. Render → service `faktupro` → **Settings** → **Custom Domains** → **Add Custom Domain** →
+   `faktupro.watextelecom.com`. Render indique la cible `faktupro.onrender.com`.
+2. Cloudflare → zone `watextelecom.com` → **DNS → Records → Add record** :
+   - Type : **CNAME**
+   - Name : **`faktupro`**
+   - Target : **`faktupro.onrender.com`**
+   - Proxy status : **DNS only** (nuage **gris**)
+   - TTL : Auto
+3. Attendre que Render vérifie le CNAME et émette le certificat TLS (quelques minutes).
+4. Vérifier :
+   ```powershell
+   Resolve-DnsName faktupro.watextelecom.com -Type CNAME
+   Invoke-RestMethod https://faktupro.watextelecom.com/sante
+   ```
+5. Pourquoi **DNS only** (nuage gris) :
+   - Render fournit déjà HTTPS (Let's Encrypt) et un proxy unique : `PROXY_COUNT=1` donne l'IP réelle du client pour la limitation anti-abus.
+   - Si tu actives plus tard le proxy Cloudflare (nuage orange), passe `PROXY_COUNT=2`, configure TLS **Full (strict)**, HSTS, WAF et rate limiting Cloudflare (voir `docs/securite/cloudflare-waf.md`), et vérifie que `/abonnement/webhook/*` n'est jamais bloqué par un challenge.
+6. Les TXT SPF/DKIM/DMARC/Brevo de l'étape 2 restent dans la même zone Cloudflare.
+
+---
+
+## 7. Première connexion, superadmin et 2FA
+
+1. Ouvrir **immédiatement** `https://faktupro.watextelecom.com/setup` (tant qu'aucun
+   utilisateur n'existe ; ensuite `/setup` redirige vers `/login`).
+2. Créer le compte superadmin : nom, e-mail réel, mot de passe **12+ caractères** avec
+   lettre et chiffre (pas courant), entreprise et devise de base.
+   Le compte est marqué vérifié et reçoit un essai Professional de 14 jours.
+3. `REQUIRE_SUPERADMIN_2FA=1` force la redirection vers **Sécurité du compte**
+   (`/profil/securite`) : activer la 2FA → scanner le QR code → confirmer avec un code
+   à 6 chiffres.
 4. **Télécharger/imprimer les 8 codes de secours** et les ranger hors ligne.
-5. Vérifier que le compte a bien l'e-mail marqué « Vérifiée » (le compte `/setup` est
-   vérifié automatiquement).
-6. Se déconnecter puis se reconnecter pour tester la 2FA.
+5. Se déconnecter, se reconnecter et vérifier que la 2FA est demandée.
+
+> Alternative en ligne de commande depuis le poste local (utilise le `DATABASE_URL` du
+> `.env`) : `.\.venv\Scripts\python.exe -m flask --app app create-admin`.
+> Préférer `/setup` juste après le déploiement : il crée aussi l'entreprise et l'essai.
 
 ---
 
-## 7. Sauvegardes chiffrées, restauration et hors site
+## 8. Recette de mise en ligne (à faire avant d'ouvrir au public)
 
-Les sauvegardes sont créées automatiquement toutes les 24 h dans
-`<dossier-base>/backups` (ou `BACKUP_DIR`), chiffrées AES-256-GCM et limitées à
-`BACKUP_KEEP` fichiers.
-
-Commandes utiles (sur Render : onglet Shell ; sur VPS : dans `/app/faktupro`) :
-
-```bash
-flask --app app backup-create
-flask --app app backup-list
-flask --app app backup-verify instance/backups/faktupro-XXXX.fpbackup
-flask --app app backup-restore instance/backups/faktupro-XXXX.fpbackup --yes
-```
-
-Cron VPS (en complément du déclenchement applicatif) :
-
-```cron
-0 * * * * cd /app/faktupro && /app/faktupro/.venv/bin/flask --app app backup-auto >> /var/log/faktupro-backup.log 2>&1
-```
-
-**Restauration testée** : au moins une fois avant l'ouverture, puis tous les 3 mois,
-restaurer une sauvegarde sur un environnement de test et vérifier la connexion et les
-données. Conserver `BACKUP_ENCRYPTION_KEY` dans le coffre-fort, pas uniquement sur le
-serveur.
-
-**Hors site** : copier régulièrement les fichiers `.fpbackup` vers un stockage objet
-chiffré (S3/R2) ou un autre serveur. Une sauvegarde sur le même disque ne protège pas
-d'une perte de l'hébergeur. Activer aussi les snapshots du disque si disponibles.
+- [ ] `GET https://faktupro.watextelecom.com/sante` → `{"status":"ok","database":"ok"}`.
+- [ ] Certificat HTTPS valide, redirection HTTP → HTTPS, en-têtes de sécurité présents.
+- [ ] `/setup` utilisé, superadmin créé, 2FA activée, codes de secours hors ligne.
+- [ ] Inscription d'un compte de test → e-mail de vérification **reçu via Brevo**
+      (expéditeur `contact@watextelecom.com`), lien fonctionnel.
+- [ ] Mot de passe oublié → e-mail reçu, réinitialisation OK, anciennes sessions coupées.
+- [ ] Création d'entreprise bloquée avant vérification e-mail, puis débloquée.
+- [ ] Invitation d'un agent → e-mail reçu → acceptation → accès limité.
+- [ ] Facture : création, validation, paiement partiel/solde, impression A4, rapports et exports CSV.
+- [ ] Paramètres → upload d'un logo → visible sur la facture et `/branding/logo` ;
+      le logo survit à une redesploiement/mise en veille (stocké dans PostgreSQL).
+- [ ] Journal d'audit `/admin/journal` et export CSV.
+- [ ] Sauvegarde `backup-create` + `backup-verify` testées (étape 9).
+- [ ] Pages légales `/conditions-utilisation`, `/confidentialite`, `/dpa` complétées.
 
 ---
 
-## 8. Stockage S3 privé des logos (optionnel au début)
+## 9. Sauvegardes, restauration et hors site (Render Free + Neon)
 
-Par défaut les logos sont dans `instance/branding/` sur le disque persistant. Pour un
-déploiement multi-instances ou plus robuste :
+Sur Render Free, le disque est **éphémère** : `AUTO_BACKUP_ENABLED=0` et
+`STORAGE_BACKEND=db`. Les données vivent dans **Neon**.
 
-1. Créer un bucket privé (AWS S3, Cloudflare R2 ou Wasabi) :
-   `faktupro-private-<aléatoire>`.
-2. Activer **Block Public Access** (toutes les options), aucune ACL publique,
-   chiffrement par défaut AES-256 ou SSE-KMS.
-3. Créer un utilisateur IAM dédié avec cette politique minimale (adapter le nom du
-   bucket) :
+### 9.1 Sauvegardes Neon
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::faktupro-private-XXXX/branding/*"
-    }
-  ]
-}
+- Neon Free fournit une **restauration ponctuelle (PITR) de 6 h** et permet des
+  snapshots/branches (vérifier les quotas actuels dans la console Neon).
+- Crée une branche/snapshot avant toute opération sensible (migration, changement de
+  schéma) depuis la console Neon.
+- Neon effectue une mise en veille (scale-to-zero) après 5 min d'inactivité : sans impact
+  sur les données.
+
+### 9.2 Dump logique chiffré hors site (recommandé chaque semaine)
+
+Depuis le poste local, avec le `.env` pointant vers Neon et la **même**
+`BACKUP_ENCRYPTION_KEY` que Render :
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app backup-create
+.\.venv\Scripts\python.exe -m flask --app app backup-list
+.\.venv\Scripts\python.exe -m flask --app app backup-verify instance\backups\faktupro-XXXX.fpbackup
 ```
 
-4. Installer la dépendance : ajouter `boto3` à l'image (par exemple dans le
-   `Dockerfile`, installer aussi `requirements-s3.txt`) ou `pip install -r requirements-s3.txt`.
-5. Variables d'environnement :
+Le fichier `.fpbackup` (chiffré AES-256-GCM) est créé dans `instance\backups\`.
+**Copie-le hors site** (cloud chiffré, disque externe). Sans `BACKUP_ENCRYPTION_KEY`,
+il est irrécupérable.
 
-```env
-STORAGE_BACKEND=s3
-S3_BUCKET=faktupro-private-XXXX
-S3_REGION=eu-west-1
-S3_ENDPOINT_URL=            # pour R2 : https://<accountid>.r2.cloudflarestorage.com
-S3_ACCESS_KEY_ID=...
-S3_SECRET_ACCESS_KEY=...
-S3_PREFIX=branding
-S3_SERVER_SIDE_ENCRYPTION=AES256
-```
+### 9.3 Tester une restauration sans toucher à la production
 
-6. Tester : Paramètres → uploader un logo → l'afficher dans une facture. Vérifier
-   qu'une URL publique directe du bucket renvoie `AccessDenied`. Les logos restent
-   servis par `/branding/logo` après authentification.
+1. Dans Neon, créer une **branche de test** (ou une base de test) et récupérer son DSN.
+2. Dans un terminal, pointer temporairement `DATABASE_URL` vers cette branche de test.
+3. Lancer :
+   ```powershell
+   .\.venv\Scripts\python.exe -m flask --app app backup-restore instance\backups\faktupro-XXXX.fpbackup --yes
+   ```
+4. Se connecter à l'application configurée sur cette branche et vérifier les données.
+5. Ne jamais restaurer sur la base de production sans avoir créé un snapshot Neon au préalable.
+
+### 9.4 Que couvre la sauvegarde ?
+
+Toutes les tables métier (utilisateurs, entreprises, clients, produits, factures,
+paiements, abonnements, journal, sessions, jetons, `branding_files`, etc.). Les secrets
+(`SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY`) et les variables SMTP/paiement
+ne sont pas dans la base : conserve-les dans le coffre-fort.
 
 ---
 
-## 9. PostgreSQL (cible de montée en charge)
+## 10. Limites des plans gratuits et bonnes pratiques
 
-**État actuel** : l'application tourne sur SQLite (disque persistant). Le schéma cible
-`faktupro/schema_postgres.sql` et le script `tools/migrate_sqlite_to_postgres.py` sont
-fournis, mais l'adaptateur d'exécution PostgreSQL n'est pas encore branché dans
-`db.py`. Pour un lancement initial, SQLite + sauvegardes chiffrées suffit.
-
-Quand tu veux basculer :
-
-1. Créer une instance PostgreSQL managée (Render Postgres, Neon, Supabase, AWS RDS…)
-   avec **SSL obligatoire**, **chiffrement au repos**, **sauvegardes automatiques** et
-   accès privé si possible.
-2. Créer une base `faktupro` et un utilisateur dédié `faktupro_app` (droits limités).
-3. Récupérer le DSN `postgresql://faktupro_app:motdepasse@host:5432/faktupro?sslmode=require`
-   et le stocker dans le gestionnaire de secrets.
-4. Installer `pip install -r requirements-postgres.txt`.
-5. Copier la base SQLite et lancer la migration :
-
-```bash
-python tools/migrate_sqlite_to_postgres.py \
-  --sqlite instance/faktupro.sqlite \
-  --dsn "postgresql://faktupro_app:motdepasse@host:5432/faktupro?sslmode=require"
-```
-
-6. Me transmettre (ou transmettre à ton développeur) une instance de test : je branche
-   l'adaptateur dans `db.py` (placeholders `?` → `%s`, `datetime('now')`, `julianday`,
-   `INSERT OR IGNORE`…), je rejoue les 55 tests sur PostgreSQL, puis on bascule
-   `DATABASE_URL` et on garde SQLite en secours.
+- **Render Free** : 750 h/mois **mutualisées** entre tous les services gratuits du
+  workspace (le service existant `watex-app` et `faktupro` partagent ce quota). Évite de
+  maintenir les deux éveillés 24/7 avec des pings : laisse la mise en veille faire son
+  travail ou ne garde qu'un service éveillé. 512 Mo RAM / 0,1 CPU : garde 2 workers
+  Gunicorn, pas plus.
+- **Neon Free** : 1 Go, 100 CU-h/mois, 5 Go d'egress. Surveille la consommation ; le
+  scale-to-zero après 5 min réduit les CU-h.
+- **Brevo Free** : 300 e-mails/jour. Les e-mails de vérification/reset/invitation sont
+  rares ; surveille les logs Brevo.
+- **Cloudflare** : DNS gratuit ; le CNAME reste en DNS only. Active WAF/rate limiting
+  seulement si tu passes en proxy orange (avec `PROXY_COUNT=2`).
 
 ---
 
-## 10. Paiements des abonnements
+## 11. Paiements des abonnements
 
 Pour encaisser réellement (Wave, Orange Money, cartes via agrégateur), choisir un
 prestataire supporté : **Flutterwave**, **Paystack** ou **CinetPay** (selon les pays et
@@ -380,18 +375,15 @@ moyens de paiement ciblés).
 3. Déclarer l'URL de webhook :
    `https://faktupro.watextelecom.com/abonnement/webhook/flutterwave`
    (ou `/paystack`, `/cinetpay`).
-4. Variables d'environnement (exemple Flutterwave) :
-
-```env
-PAYMENT_PROVIDER=flutterwave
-FLUTTERWAVE_SECRET_KEY=...
-FLUTTERWAVE_WEBHOOK_HASH=...
-```
-
-Pour Paystack : `PAYMENT_PROVIDER=paystack`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCY=XOF`.
-Pour CinetPay : `PAYMENT_PROVIDER=cinetpay`, `CINETPAY_API_KEY`, `CINETPAY_SITE_ID`,
-`CINETPAY_SECRET_KEY`.
-
+4. Variables d'environnement Render (exemple Flutterwave) :
+   ```env
+   PAYMENT_PROVIDER=flutterwave
+   FLUTTERWAVE_SECRET_KEY=...
+   FLUTTERWAVE_WEBHOOK_HASH=...
+   ```
+   Pour Paystack : `PAYMENT_PROVIDER=paystack`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCY=XOF`.
+   Pour CinetPay : `PAYMENT_PROVIDER=cinetpay`, `CINETPAY_API_KEY`, `CINETPAY_SITE_ID`,
+   `CINETPAY_SECRET_KEY`.
 5. Tester en sandbox : souscrire Starter/Professional, vérifier la transaction, la
    signature du webhook, le montant, la devise et l'idempotence.
 6. En cas de problème, `PAYMENT_PROVIDER=manual` permet de valider les paiements depuis
@@ -401,7 +393,7 @@ Ne jamais écrire les clés dans le code ou dans Git.
 
 ---
 
-## 11. Documents légaux
+## 12. Documents légaux
 
 Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa`.
 
@@ -411,7 +403,7 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
    `faktupro/templates/legal/cgu.html`, `confidentialite.html`, `dpa.html` :
    raison sociale, forme juridique, RCCM/NINEA, adresse, e-mail
    `contact@watextelecom.com`, juridiction, autorité de protection des données,
-   registre des sous-traitants (hébergeur, S3, SMTP, paiement, Sentry).
+   registre des sous-traitants (hébergeur, Neon, Brevo, Cloudflare, Sentry, paiement).
 2. Faire relire et valider par un juriste compétent (Sénégal / pays ciblés).
 3. Pour le Sénégal, vérifier les obligations de déclaration auprès de la **CDP**
    (Commission de protection des données personnelles) si des données personnelles
@@ -420,30 +412,31 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
 
 ---
 
-## 12. Supervision et alertes
+## 13. Supervision et alertes
 
-1. Vérifier `GET /sante` toutes les 1 à 5 minutes depuis un service externe
-   (UptimeRobot, Better Stack, Pingdom…).
-2. Optionnel Sentry : créer un projet, copier le DSN dans `SENTRY_DSN`
+1. Vérifier `GET /sante` toutes les 5 à 15 minutes depuis un service externe
+   (UptimeRobot, Better Stack, Pingdom…). Attention : un ping trop fréquent empêche la
+   mise en veille et consomme les 750 h/mois Render Free (partagées avec `watex-app`).
+2. Optionnel Sentry : créer un projet, copier le DSN dans `SENTRY_DSN` sur Render
    (`send_default_pii=False` est déjà configuré).
 3. Optionnel webhook : créer un webhook Slack/Teams et renseigner `ALERT_WEBHOOK_URL`
    (alertes sur erreur 500 et échec de sauvegarde).
-4. Surveiller l'expiration du certificat TLS et l'espace disque de l'hébergeur.
+4. Surveiller l'expiration du certificat TLS Render et les quotas Neon/Brevo/Render.
 5. Revue mensuelle : `pip-audit -r requirements.txt` (déjà en CI), revue des comptes
-   administrateurs, test de restauration trimestriel.
+   administrateurs, test de restauration trimestriel, copie `backup-create` hors site.
 
 ---
 
-## 13. Test d'intrusion externe
+## 14. Test d'intrusion externe
 
-1. Préparer un **environnement de staging** avec des données synthétiques (jamais les
-   données clients réelles).
+1. Préparer un **environnement de staging** (branche Neon de test + service Render de
+   staging ou local) avec des données synthétiques (jamais les données clients réelles).
 2. Fournir au prestataire la checklist `docs/securite/pentest-checklist.md`, l'URL
    publique, les comptes de test (agent, admin entreprise A, admin entreprise B,
    superadmin avec 2FA et codes de secours de test), les plages horaires autorisées et
    une autorisation écrite de test.
-3. Ne jamais communiquer `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` ni les
-   accès base de production.
+3. Ne jamais communiquer `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY`,
+   `DATABASE_URL` ni les accès base de production.
 4. Budget indicatif : 2 à 5 jours selon périmètre ; exiger un rapport avec criticité,
    preuves de concept et remédiations.
 5. Corriger les vulnérabilités critiques/élevées, demander un **re-test**, puis
@@ -451,30 +444,17 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
 
 ---
 
-## 14. Recette finale avant ouverture
+## 15. Dépannage rapide
 
-- [ ] `/sante` répond `ok` en HTTPS public.
-- [ ] Certificat valide, HSTS actif, accès direct à l'origine bloqué.
-- [ ] Compte superadmin créé, 2FA activée, codes de secours conservés hors ligne.
-- [ ] Inscription test → e-mail de vérification reçu depuis `contact@watextelecom.com`.
-- [ ] Mot de passe oublié → e-mail reçu, réinitialisation OK, anciennes sessions coupées.
-- [ ] Création d'entreprise bloquée avant vérification e-mail, puis débloquée après.
-- [ ] Facture + paiement + impression testés sur un compte de démo.
-- [ ] Sauvegarde chiffrée créée, vérifiée, restaurée sur une copie et copiée hors site.
-- [ ] `BACKUP_ENCRYPTION_KEY` conservée hors du serveur.
-- [ ] Paiement abonnement testé en sandbox puis en production (ou mode manual assumé).
-- [ ] CGU, confidentialité et DPA complétées et validées.
-- [ ] `pip-audit` vert, Dependabot actif.
-- [ ] Test d'intrusion réalisé, criticité élevée/critique corrigée et re-testée.
-- [ ] Superposition des sauvegardes et surveillance `/sante` actives.
-
----
-
-## 15. Ce que je peux faire pour t'accompagner
-
-- Ajouter une commande `flask --app app test-email --to contact@watextelecom.com`
-  pour tester le SMTP en une commande.
-- Préparer un fichier `.env.production` prêt à copier dans l'hébergeur (sans secrets).
-- Brancher l'adaptateur PostgreSQL et valider les tests sur une instance de test.
-- Ajouter l'envoi hors site des sauvegardes chiffrées vers S3/R2.
-- T'aider à remplir les mentions légales (hors validation juridique finale).
+| Symptôme | Piste |
+| --- | --- |
+| `/sante` répond 503 | Vérifier `DATABASE_URL` dans Render (endpoint pooler Neon, `?sslmode=require`) et l'état du projet Neon. |
+| Build Render échoue | Vérifier les logs (`pip install -r requirements.txt`) et `PYTHON_VERSION=3.12.7`. |
+| `SECRET_KEY est obligatoire` | Renseigner `SECRET_KEY` dans Render (ou laisser `generateValue: true`). |
+| E-mails non envoyés | Vérifier Brevo : domaine authentifié, `SMTP_USER`/`SMTP_PASSWORD`, port **2525**, `SMTP_STARTTLS=1`, `SMTP_SSL=0` ; consulter **Transactional → Logs** et les logs Render. |
+| E-mails en spam | Vérifier SPF unique, DKIM et DMARC dans Cloudflare ; tester avec `test-email`. |
+| Domaine Render en attente | Vérifier le CNAME `faktupro` → `faktupro.onrender.com` en **DNS only** (gris). |
+| Premier chargement lent | Render Free en veille : cold start normal (30–60 s). |
+| 2FA perdue | Utiliser un code de secours ; sinon base : réinitialiser via `create-admin` (avec précaution). |
+| Tests PostgreSQL | Toujours sur une branche/base Neon de test (`FAKTUPRO_TEST_DATABASE_URL`), jamais la production. |
+| Restauration | Tester sur une branche Neon de test avant toute restauration production. |

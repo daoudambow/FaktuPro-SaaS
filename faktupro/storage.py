@@ -1,4 +1,4 @@
-"""Stockage des logos : disque local ou bucket S3 privé (optionnel)."""
+"""Stockage des logos : disque local, base de données ou bucket S3 privé (optionnel)."""
 from __future__ import annotations
 
 import mimetypes
@@ -68,9 +68,52 @@ def _content_type(filename: str) -> str:
     return guessed or "application/octet-stream"
 
 
+def _db_save(company_id: int, name: str, blob: bytes) -> None:
+    from .db import get_db
+
+    db = get_db()
+    db.execute(
+        "INSERT INTO branding_files (company_id, filename, content_type, data) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(company_id, filename) DO UPDATE SET content_type = excluded.content_type, "
+        "data = excluded.data, updated_at = datetime('now')",
+        (int(company_id), name, _content_type(name), blob),
+    )
+    db.commit()
+
+
+def _db_read(company_id: int, name: str) -> tuple[bytes, str] | None:
+    from .db import get_db
+
+    row = get_db().execute(
+        "SELECT content_type, data FROM branding_files WHERE company_id = ? AND filename = ?",
+        (int(company_id), name),
+    ).fetchone()
+    if not row or row["data"] is None:
+        return None
+    data = bytes(row["data"])
+    if not data:
+        return None
+    return data, row["content_type"] or _content_type(name)
+
+
+def _db_delete(company_id: int, name: str) -> None:
+    from .db import get_db
+
+    db = get_db()
+    db.execute(
+        "DELETE FROM branding_files WHERE company_id = ? AND filename = ?",
+        (int(company_id), name),
+    )
+    db.commit()
+
+
 def save_logo(company_id: int, filename: str, blob: bytes) -> str:
     name = _safe_filename(filename)
-    if backend_name() == "s3":
+    backend = backend_name()
+    if backend == "db":
+        _db_save(company_id, name, blob)
+        return name
+    if backend == "s3":
         client, settings = _s3_client()
         extra = {"ContentType": _content_type(name), "CacheControl": "no-store"}
         if settings["sse"]:
@@ -94,7 +137,10 @@ def read_logo(company_id: int, filename: str) -> tuple[bytes, str] | None:
         name = _safe_filename(filename)
     except ValueError:
         return None
-    if backend_name() == "s3":
+    backend = backend_name()
+    if backend == "db":
+        return _db_read(company_id, name)
+    if backend == "s3":
         client, settings = _s3_client()
         try:
             response = client.get_object(
@@ -123,7 +169,14 @@ def delete_logo(company_id: int, filename: str) -> None:
         name = _safe_filename(filename)
     except ValueError:
         return
-    if backend_name() == "s3":
+    backend = backend_name()
+    if backend == "db":
+        try:
+            _db_delete(company_id, name)
+        except Exception:
+            pass
+        return
+    if backend == "s3":
         try:
             client, settings = _s3_client()
             client.delete_object(

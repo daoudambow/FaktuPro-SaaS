@@ -15,5 +15,7 @@ RUN mkdir -p /app/instance
 
 EXPOSE 8000
 
-# Le disque persistant doit être monté sur /app/instance.
-CMD ["gunicorn", "--workers", "2", "--bind", "0.0.0.0:8000", "--access-logfile", "-", "--error-logfile", "-", "wsgi:app"]
+# Sans disque persistant (Render Free), les sauvegardes sont écrites dans un
+# dossier éphémère : utilisez plutôt les snapshots/restauration Neon, ou
+# téléchargez les fichiers .fpbackup hors du serveur.
+CMD ["sh", "-c", "gunicorn --workers 2 --bind 0.0.0.0:${PORT:-8000} --access-logfile - --error-logfile - wsgi:app"]

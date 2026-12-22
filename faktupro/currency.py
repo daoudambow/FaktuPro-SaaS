@@ -200,5 +200,5 @@ def base_amount_sql(amount_sql: str, rate_sql: str, code_sql: str, base_code: st
     case_sql = " ".join(cases)
     return (
         f"CAST(ROUND(({amount_sql}) * ({rate_sql}) * "
-        f"(CASE {code_sql} {case_sql} ELSE 1.0 END)) AS INTEGER)"
+        f"(CASE {code_sql} {case_sql} ELSE 1.0 END)) AS BIGINT)"
     )
