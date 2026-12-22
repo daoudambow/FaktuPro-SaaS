@@ -359,6 +359,7 @@ La CI GitHub Actions (`.github/workflows/tests.yml`) exécute `compileall`, `pip
 - **Documents légaux** : modèles CGU `/conditions-utilisation`, confidentialité `/confidentialite`, DPA `/dpa`.
 
 Guide complet : [`docs/securite/production.md`](docs/securite/production.md).
+Guide pas-à-pas de mise en production (SMTP `contact@watextelecom.com`, Render, Cloudflare, sauvegardes, S3, PostgreSQL, paiements, légal, pentest) : [`docs/securite/guide-mise-en-production.md`](docs/securite/guide-mise-en-production.md).
 
 ---
 
