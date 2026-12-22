@@ -38,7 +38,11 @@ CREATE TABLE IF NOT EXISTS users (
     last_login TEXT,
     is_superadmin INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
     email_verified_at TEXT,
-    last_company_id INTEGER
+    last_company_id INTEGER,
+    totp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (totp_enabled IN (0, 1)),
+    totp_secret TEXT NOT NULL DEFAULT '',
+    totp_confirmed_at TEXT,
+    totp_last_step INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS companies (
@@ -253,6 +257,31 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+    revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS user_backup_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL UNIQUE,
+    used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS totp_pending (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_memberships_company ON memberships(company_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_clients_company ON clients(company_id, name COLLATE NOCASE);
@@ -269,3 +298,5 @@ CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose)
 CREATE INDEX IF NOT EXISTS idx_invitations_company ON invitations(company_id, email);
 CREATE INDEX IF NOT EXISTS idx_login_attempts_key ON login_attempts(scope_key, attempted_at);
 CREATE INDEX IF NOT EXISTS idx_billing_company ON billing_transactions(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_backup_codes_user ON user_backup_codes(user_id, used_at);

@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Sécurité du compte{% endblock %}
+{% block page_title %}Sécurité du compte{% endblock %}
+{% block page_subtitle %}Vérification e-mail, double authentification et sessions actives.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('auth.profile') }}">{{ icon('arrow-left', 17) }} Mon profil</a>
+{% endblock %}
+
+{% block content %}
+{% if require_2fa %}
+<div class="alert alert-warning" role="alert">
+  <span class="alert-icon">{{ icon('shield', 18) }}</span>
+  <p class="alert-text"><strong>Double authentification obligatoire.</strong> Votre compte superadmin doit activer la 2FA pour accéder au reste de l'application.</p>
+</div>
+{% endif %}
+
+<div class="grid grid-2 align-start">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Adresse e-mail</h2>
+        <p class="card-sub">La vérification de votre e-mail protège la création d'entreprise, les invitations et les changements de formule.</p>
+      </div>
+    </div>
+    <dl class="meta-grid">
+      <div><dt>Adresse</dt><dd>{{ user.email }}</dd></div>
+      <div>
+        <dt>Statut</dt>
+        <dd>
+          {% if user.email_verified_at %}
+          <span class="badge badge-paid">Vérifiée</span>
+          {% else %}
+          <span class="badge badge-cancelled">Non vérifiée</span>
+          {% endif %}
+        </dd>
+      </div>
+      {% if user.email_verified_at %}
+      <div><dt>Vérifiée le</dt><dd>{{ user.email_verified_at|datetimefr }}</dd></div>
+      {% endif %}
+    </dl>
+    {% if not user.email_verified_at %}
+    <form method="post" action="{{ url_for('auth.resend_verification') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p class="hint">Ouvrez le lien envoyé par e-mail ou demandez un nouvel envoi.</p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-secondary">{{ icon('mail', 17) }} Renvoyer l'e-mail de vérification</button>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Double authentification (2FA)</h2>
+        <p class="card-sub">Un code à 6 chiffres généré par votre application d'authentification (Google Authenticator, Authy, Microsoft Authenticator…).</p>
+      </div>
+      {% if user.totp_enabled %}
+      <span class="badge badge-paid">Activée</span>
+      {% else %}
+      <span class="badge badge-draft">Désactivée</span>
+      {% endif %}
+    </div>
+
+    {% if user.totp_enabled %}
+    <dl class="meta-grid">
+      <div><dt>Activée le</dt><dd>{{ user.totp_confirmed_at|datetimefr }}</dd></div>
+      <div><dt>Codes de secours restants</dt><dd>{{ backup_remaining }} / 8</dd></div>
+    </dl>
+
+    <form method="post" action="{{ url_for('auth.security_regenerate_codes') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="regen_password">Mot de passe actuel</label>
+        <input class="input" type="password" id="regen_password" name="password" autocomplete="current-password" required>
+        <p class="hint">Génère 8 nouveaux codes de secours et invalide les anciens.</p>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-secondary">{{ icon('key', 17) }} Régénérer les codes de secours</button>
+      </div>
+    </form>
+
+    {% if not (require_2fa and user.is_superadmin) %}
+    <div class="card-foot">
+      <form method="post" action="{{ url_for('auth.security_2fa_disable') }}" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="disable_password">Mot de passe actuel</label>
+          <input class="input" type="password" id="disable_password" name="password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label for="disable_code">Code 2FA ou code de secours</label>
+          <input class="input" type="text" id="disable_code" name="code" autocomplete="one-time-code" required>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 17) }} Désactiver la 2FA</button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <p class="hint">La double authentification est obligatoire pour le compte superadmin et ne peut pas être désactivée.</p>
+    {% endif %}
+
+    {% else %}
+      {% if pending_secret %}
+      <p class="hint">Scannez ce QR code avec votre application, ou saisissez la clé manuelle, puis confirmez avec le code à 6 chiffres affiché.</p>
+      <div class="totp-setup">
+        {% if qr_uri %}
+        <img class="totp-qr" src="{{ qr_uri }}" alt="QR code d'enrôlement 2FA" width="180" height="180">
+        {% endif %}
+        <div>
+          <p class="muted small">Clé manuelle</p>
+          <code class="secret-code">{{ pending_secret }}</code>
+        </div>
+      </div>
+      <form method="post" action="{{ url_for('auth.security_2fa_confirm') }}" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="confirm_code">Code à 6 chiffres</label>
+          <input class="input" type="text" id="confirm_code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">{{ icon('shield', 17) }} Confirmer et activer</button>
+        </div>
+      </form>
+      {% else %}
+      <p class="hint">Activez la 2FA pour ajouter une seconde vérification à la connexion et recevoir des codes de secours à usage unique.</p>
+      {% endif %}
+      <form method="post" action="{{ url_for('auth.security_2fa_start') }}" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">{{ icon('shield', 17) }} {{ 'Générer une nouvelle clé' if pending_secret else 'Activer la double authentification' }}</button>
+        </div>
+      </form>
+    {% endif %}
+  </section>
+</div>
+
+{% if new_codes %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Vos codes de secours</h2>
+      <p class="card-sub">Conservez-les dans un endroit sûr. Chaque code ne peut être utilisé qu'une seule fois et ne sera plus affiché ensuite.</p>
+    </div>
+  </div>
+  <ul class="code-list">
+    {% for code in new_codes %}
+    <li><code>{{ code }}</code></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Sessions actives</h2>
+      <p class="card-sub">Les sessions inactives sont fermées automatiquement. Vous pouvez révoquer une session suspecte immédiatement.</p>
+    </div>
+    <form method="post" action="{{ url_for('auth.security_revoke_others') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-secondary btn-sm">{{ icon('logout', 15) }} Déconnecter les autres sessions</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Appareil / navigateur</th>
+          <th>Adresse IP</th>
+          <th>Ouverte le</th>
+          <th>Dernière activité</th>
+          <th>Statut</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in sessions %}
+        <tr>
+          <td>
+            {{ (item.user_agent or 'Inconnu')|truncate(70) }}
+            {% if item.session_id == current_session_id %}<span class="badge badge-paid">Session actuelle</span>{% endif %}
+          </td>
+          <td class="nowrap muted small">{{ item.ip or '—' }}</td>
+          <td class="nowrap">{{ item.created_at|datetimefr }}</td>
+          <td class="nowrap">{{ item.last_seen_at|datetimefr }}</td>
+          <td class="nowrap">
+            {% if item.revoked_at %}
+            <span class="badge badge-cancelled">Révoquée</span>
+            {% else %}
+            <span class="badge badge-paid">Active</span>
+            {% endif %}
+          </td>
+          <td class="nowrap">
+            {% if not item.revoked_at %}
+            <form method="post" action="{{ url_for('auth.security_revoke_session') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="session_id" value="{{ item.session_id }}">
+              <button type="submit" class="btn btn-danger-ghost btn-sm">{{ icon('ban', 15) }} Révoquer</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">Aucune session enregistrée.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

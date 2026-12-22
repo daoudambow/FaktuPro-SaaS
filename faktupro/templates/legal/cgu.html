@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Conditions générales d'utilisation{% endblock %}
+{% block public_content %}
+<article class="legal-page">
+  <p><a class="link" href="{{ url_for('main.index') }}">← Retour à l'accueil</a></p>
+  <span class="eyebrow">Modèle juridique — à faire valider</span>
+  <h1>Conditions générales d'utilisation (CGU)</h1>
+  <p class="muted">Dernière mise à jour : 22 décembre 2026 · Version 1.0 (modèle).</p>
+
+  <div class="alert alert-warning" role="note">
+    <p class="alert-text"><strong>Document modèle.</strong> Les mentions entre crochets et les clauses doivent être adaptées à l'entité éditrice et validées par un conseil juridique compétent avant mise en production.</p>
+  </div>
+
+  <h2>1. Éditeur du service</h2>
+  <p>Le service FaktuPro est édité par <strong>[Raison sociale de l'éditeur]</strong>, <strong>[forme juridique]</strong>, immatriculée sous le numéro <strong>[RCCM / NINEA]</strong>, dont le siège social est situé <strong>[Adresse]</strong>, joignable à l'adresse <strong>[e-mail de contact]</strong> (ci-après « l'Éditeur »).</p>
+
+  <h2>2. Objet et acceptation</h2>
+  <p>Les présentes CGU régissent l'accès et l'utilisation de la plateforme SaaS FaktuPro de facturation, gestion des clients, des produits, du stock, des paiements et des rapports (ci-après « le Service »). En créant un compte ou en utilisant le Service, l'utilisateur accepte sans réserve les présentes CGU. L'utilisation du Service implique également l'acceptation de la politique de confidentialité.</p>
+
+  <h2>3. Compte et accès</h2>
+  <ul>
+    <li>L'utilisateur s'engage à fournir des informations exactes et à maintenir la confidentialité de ses identifiants.</li>
+    <li>L'éditeur recommande vivement l'activation de la double authentification (2FA), obligatoire pour les comptes superadmin et configurable pour tous les utilisateurs.</li>
+    <li>Toute activité réalisée depuis un compte est réputée effectuée par son titulaire. L'utilisateur doit signaler sans délai toute utilisation non autorisée à <strong>[e-mail de sécurité]</strong>.</li>
+    <li>L'éditeur peut suspendre ou résilier un compte en cas de violation des CGU, de fraude, d'usage abusif ou de non-paiement.</li>
+  </ul>
+
+  <h2>4. Abonnements, essai et paiement</h2>
+  <ul>
+    <li>Les formules Starter, Professional et Business sont proposées selon les prix et quotas affichés sur la plateforme, exprimés en unités de la devise indiquée.</li>
+    <li>Un essai gratuit de 14 jours en formule Professional est proposé à la création d'un espace, sauf mention contraire.</li>
+    <li>Les paiements peuvent être traités par un prestataire de paiement tiers (Flutterwave, Paystack, CinetPay) ou validés manuellement. Les conditions du prestataire s'appliquent aux transactions concernées.</li>
+    <li>Les sommes payées ne sont pas remboursables pour une période entamée, sauf disposition légale impérative ou décision commerciale écrite de l'éditeur.</li>
+  </ul>
+
+  <h2>5. Obligations de l'utilisateur</h2>
+  <p>L'utilisateur s'engage à utiliser le Service conformément aux lois applicables, à ne pas porter atteinte à la sécurité ou à l'intégrité de la plateforme, à ne pas tenter d'accéder aux données d'autres entreprises, à ne pas transmettre de contenus illicites et à respecter les droits des tiers. L'utilisateur demeure responsable de la conformité fiscale, comptable et juridique de ses factures et documents.</p>
+
+  <h2>6. Disponibilité et maintenance</h2>
+  <p>L'éditeur met en œuvre des moyens raisonnables pour assurer la disponibilité et la sécurité du Service. Des interruptions temporaires peuvent survenir pour maintenance, mise à jour ou cas de force majeure. L'éditeur ne garantit pas une disponibilité ininterrompue ni l'absence totale d'erreurs.</p>
+
+  <h2>7. Responsabilité</h2>
+  <p>Dans les limites permises par la loi applicable, l'éditeur ne saurait être tenu responsable des dommages indirects, pertes d'exploitation, pertes de données résultant d'un défaut de sauvegarde par l'utilisateur ou d'un usage non conforme. La responsabilité globale de l'éditeur est limitée aux sommes effectivement versées par l'utilisateur au cours des douze derniers mois.</p>
+
+  <h2>8. Données personnelles</h2>
+  <p>Le traitement des données personnelles est décrit dans la politique de confidentialité et, pour les clients professionnels, dans l'accord de traitement des données (DPA) disponible sur la plateforme. Les données de chaque entreprise sont isolées et accessibles uniquement aux membres autorisés de cette entreprise.</p>
+
+  <h2>9. Suspension et résiliation</h2>
+  <p>L'utilisateur peut cesser d'utiliser le Service à tout moment. En cas de manquement grave, l'éditeur peut suspendre l'accès après information lorsque les circonstances le permettent. À la fin de l'abonnement, les données peuvent être conservées pendant une durée limitée permettant leur récupération, puis supprimées ou anonymisées conformément à la réglementation.</p>
+
+  <h2>10. Modification des CGU</h2>
+  <p>L'éditeur peut modifier les présentes CGU. Les utilisateurs sont informés des modifications substantielles par e-mail ou par une notification dans l'application. La poursuite de l'utilisation vaut acceptation des CGU mises à jour.</p>
+
+  <h2>11. Droit applicable et litiges</h2>
+  <p>Les présentes CGU sont soumises au droit de <strong>[pays / juridiction]</strong>. En cas de litige, les parties s'efforceront d'abord de trouver une solution amiable ; à défaut, les tribunaux compétents de <strong>[ville / juridiction]</strong> seront saisis, sans préjudice des règles impératives applicables aux consommateurs.</p>
+
+  <h2>12. Contact</h2>
+  <p>Pour toute question : <strong>[e-mail de contact]</strong> — <strong>[adresse postale]</strong>.</p>
+</article>
+{% endblock %}

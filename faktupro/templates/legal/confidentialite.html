@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Politique de confidentialité{% endblock %}
+{% block public_content %}
+<article class="legal-page">
+  <p><a class="link" href="{{ url_for('main.index') }}">← Retour à l'accueil</a></p>
+  <span class="eyebrow">Modèle juridique — à faire valider</span>
+  <h1>Politique de confidentialité</h1>
+  <p class="muted">Dernière mise à jour : 22 décembre 2026 · Version 1.0 (modèle).</p>
+
+  <div class="alert alert-warning" role="note">
+    <p class="alert-text"><strong>Document modèle.</strong> Ce texte doit être adapté aux traitements réellement effectués, aux pays de résidence des utilisateurs et validé par un conseil juridique compétent (loi sénégalaise n° 2008-12, RGPD pour les personnes situées dans l'UE, Convention de Malabo, etc.).</p>
+  </div>
+
+  <h2>1. Responsable du traitement</h2>
+  <p>Le responsable du traitement est <strong>[Raison sociale]</strong>, <strong>[adresse]</strong>, joignable à <strong>[e-mail de confidentialité]</strong>. Pour les données saisies par une entreprise cliente dans son espace FaktuPro (clients, factures, paiements), l'entreprise cliente est responsable du traitement et FaktuPro agit en qualité de sous-traitant selon le DPA.</p>
+
+  <h2>2. Données collectées</h2>
+  <ul>
+    <li><strong>Compte et sécurité :</strong> nom, adresse e-mail, mot de passe haché, rôle, date de vérification d'e-mail, secret 2FA chiffré, codes de secours hachés, journaux de connexion et sessions (adresse IP, agent utilisateur, horodatages).</li>
+    <li><strong>Données d'entreprise :</strong> dénomination, forme juridique, pays, devise, coordonnées, NINEA/RCCM, logo, paramètres de facturation.</li>
+    <li><strong>Données métier :</strong> clients, produits, stock, factures, paiements et journaux d'activité saisis par les utilisateurs.</li>
+    <li><strong>Données de facturation :</strong> formule souscrite, historique des transactions et références de paiement.</li>
+    <li><strong>Données techniques :</strong> journaux applicatifs et événements d'erreur, le cas échéant transmis à un outil de supervision configuré par l'éditeur.</li>
+  </ul>
+
+  <h2>3. Finalités et bases légales</h2>
+  <ul>
+    <li>Fournir et sécuriser le Service (exécution du contrat).</li>
+    <li>Gérer les abonnements, la facturation et les paiements (exécution du contrat / obligation légale).</li>
+    <li>Prévenir la fraude et les abus, assurer la traçabilité et la sécurité (intérêt légitime).</li>
+    <li>Envoyer les e-mails transactionnels : vérification, réinitialisation, invitations, sécurité (exécution du contrat).</li>
+    <li>Respecter les obligations légales et répondre aux demandes des autorités compétentes (obligation légale).</li>
+  </ul>
+
+  <h2>4. Durées de conservation</h2>
+  <p>Les données de compte sont conservées pendant la durée de la relation contractuelle, puis pendant la durée nécessaire à la gestion des litiges et obligations légales. Les journaux de sécurité et d'activité sont conservés pour une durée limitée (par défaut jusqu'à 90 jours pour les sessions révoquées, durée configurable pour les sauvegardes). Les sauvegardes chiffrées sont conservées selon la politique de rétention configurée (14 sauvegardes par défaut).</p>
+
+  <h2>5. Destinataires et sous-traitants</h2>
+  <p>Les données sont accessibles aux membres autorisés de l'entreprise concernée et aux personnels habilités de l'éditeur. L'éditeur peut recourir à des sous-traitants techniques : hébergeur, fournisseur de base de données, stockage objet S3, envoi d'e-mails, passerelle de paiement, supervision applicative. La liste nominative et les garanties contractuelles doivent être documentées dans <strong>[registre des sous-traitants]</strong>.</p>
+
+  <h2>6. Transferts hors du pays de résidence</h2>
+  <p>Lorsque des données sont transférées vers un autre pays, l'éditeur met en place les garanties appropriées (clauses contractuelles types, engagement de sécurité, chiffrement) conformément à la réglementation applicable.</p>
+
+  <h2>7. Sécurité</h2>
+  <ul>
+    <li>Mots de passe hachés avec sel (scrypt), politique de 12 caractères minimum et blocage des mots de passe courants.</li>
+    <li>Double authentification TOTP, codes de secours à usage unique et secrets chiffrés au repos.</li>
+    <li>Sessions à durée de vie limitée, expiration d'inactivité, révocation individuelle et globale.</li>
+    <li>Cloisonnement des données par entreprise, contrôle d'accès par rôle, protection CSRF et en-têtes HTTP stricts.</li>
+    <li>Sauvegardes chiffrées AES-GCM avec contrôle d'intégrité et procédure de restauration testée.</li>
+    <li>Journal d'audit exportable et supervision des erreurs (Sentry / webhook d'alerte en option).</li>
+  </ul>
+
+  <h2>8. Vos droits</h2>
+  <p>Selon la législation applicable, vous disposez d'un droit d'accès, de rectification, d'effacement, de limitation, d'opposition et de portabilité. Vous pouvez exercer ces droits en écrivant à <strong>[e-mail de confidentialité]</strong>. Vous pouvez également introduire une réclamation auprès de l'autorité de protection des données compétente (<strong>[autorité]</strong>).</p>
+
+  <h2>9. Cookies et stockage local</h2>
+  <p>FaktuPro utilise un cookie de session strictement nécessaire au fonctionnement et à la sécurité de l'authentification (cookie signé, HttpOnly, SameSite=Lax, Secure en production). Aucun cookie publicitaire ni traceur tiers n'est utilisé par défaut.</p>
+
+  <h2>10. Modifications</h2>
+  <p>La présente politique peut être mise à jour pour refléter des évolutions légales ou techniques. La date de dernière mise à jour figure en tête de page.</p>
+</article>
+{% endblock %}

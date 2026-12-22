@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Accord de traitement des données (DPA){% endblock %}
+{% block public_content %}
+<article class="legal-page">
+  <p><a class="link" href="{{ url_for('main.index') }}">← Retour à l'accueil</a></p>
+  <span class="eyebrow">Modèle juridique — à faire valider</span>
+  <h1>Accord de traitement des données (DPA)</h1>
+  <p class="muted">Dernière mise à jour : 22 décembre 2026 · Version 1.0 (modèle).</p>
+
+  <div class="alert alert-warning" role="note">
+    <p class="alert-text"><strong>Document modèle.</strong> Ce DPA doit être complété avec l'identité exacte des parties, les durées, les sous-traitants et les mesures de sécurité, puis validé par un conseil juridique avant signature.</p>
+  </div>
+
+  <h2>1. Parties</h2>
+  <p>Le présent accord est conclu entre <strong>[Raison sociale du client]</strong>, ci-après « le Responsable du traitement », et <strong>[Raison sociale de l'éditeur FaktuPro]</strong>, ci-après « le Sous-traitant », dans le cadre de l'utilisation du service FaktuPro.</p>
+
+  <h2>2. Objet et durée</h2>
+  <p>Le Sous-traitant traite pour le compte du Responsable les données personnelles nécessaires à la fourniture du service de facturation et de gestion commerciale. La durée du traitement correspond à la durée de l'abonnement, augmentée des durées de conservation prévues à l'article 9.</p>
+
+  <h2>3. Nature et finalité du traitement</h2>
+  <p>Le traitement porte sur les données des clients, prospects, fournisseurs, employés ou contacts saisis par le Responsable : identité, coordonnées, informations de facturation et de paiement, données d'usage. La finalité est l'hébergement, la gestion, la facturation, la sauvegarde et la sécurité des données du Responsable.</p>
+
+  <h2>4. Instructions du Responsable</h2>
+  <p>Le Sous-traitant ne traite les données que sur instructions documentées du Responsable, y compris en ce qui concerne les transferts vers un pays tiers, sauf obligation légale contraire. Il informe le Responsable si une instruction lui paraît violer la réglementation applicable.</p>
+
+  <h2>5. Confidentialité</h2>
+  <p>Le Sous-traitant veille à ce que les personnes autorisées à traiter les données soient soumises à une obligation de confidentialité et reçoivent une formation adaptée à la sécurité de l'information.</p>
+
+  <h2>6. Mesures de sécurité</h2>
+  <ul>
+    <li>Contrôle d'accès par rôle et isolation stricte des données par entreprise (filtrage par identifiant d'entreprise côté serveur).</li>
+    <li>Authentification renforcée : mots de passe robustes hachés (scrypt), 2FA TOTP, codes de secours, expiration et révocation des sessions.</li>
+    <li>Chiffrement des secrets d'authentification et des sauvegardes au repos ; HTTPS/HSTS en production ; en-têtes de sécurité (CSP, X-Frame-Options, etc.).</li>
+    <li>Journalisation des événements sensibles et export du journal d'audit ; supervision des erreurs et alertes.</li>
+    <li>Sauvegardes chiffrées automatiques avec rétention configurable et procédure de restauration vérifiée.</li>
+    <li>Stockage privé des fichiers de marque (disque protégé ou bucket S3 privé avec Block Public Access).</li>
+    <li>Gestion des vulnérabilités : audit des dépendances (`pip-audit`) et mises à jour Dependabot en intégration continue.</li>
+  </ul>
+
+  <h2>7. Sous-traitants ultérieurs</h2>
+  <p>Le Responsable autorise le Sous-traitant à recourir à des sous-traitants ultérieurs pour l'hébergement, le stockage, les e-mails transactionnels, les paiements et la supervision. La liste est tenue à jour dans <strong>[registre des sous-traitants]</strong>. Le Sous-traitant impose à ses sous-traitants des obligations de protection équivalentes et l'informe de tout changement significatif.</p>
+
+  <h2>8. Assistance et droits des personnes</h2>
+  <p>Le Sous-traitant assiste le Responsable pour répondre aux demandes d'exercice des droits des personnes (accès, rectification, effacement, limitation, portabilité, opposition) et pour les analyses d'impact ou consultations préalables, dans la mesure du raisonnable.</p>
+
+  <h2>9. Violation de données</h2>
+  <p>Le Sous-traitant notifie au Responsable sans délai injustifié et au plus tard dans les <strong>[72] heures</strong> après en avoir pris connaissance toute violation de données personnelles, en fournissant les informations disponibles (nature, portée, mesures prises). Le Responsable demeure responsable des notifications aux autorités et aux personnes concernées.</p>
+
+  <h2>10. Sort des données en fin de contrat</h2>
+  <p>À la fin de la prestation, le Sous-traitant restitue ou supprime les données au choix du Responsable, sauf obligation légale de conservation. Une exportation des données peut être demandée avant la clôture du compte. Les sauvegardes sont purgées selon la politique de rétention.</p>
+
+  <h2>11. Audit et conformité</h2>
+  <p>Le Sous-traitant met à disposition les informations nécessaires pour démontrer le respect de ses obligations et permet au Responsable ou à un auditeur mandaté de réaliser un audit raisonnable, moyennant un préavis écrit et sans accès aux données d'autres clients.</p>
+
+  <h2>12. Droit applicable</h2>
+  <p>Le présent accord est régi par le droit de <strong>[pays / juridiction]</strong> et par les réglementations applicables en matière de protection des données, notamment <strong>[loi sénégalaise n° 2008-12 / RGPD / Convention de Malabo le cas échéant]</strong>.</p>
+
+  <h2>Annexe — Registre indicatif des sous-traitants</h2>
+  <table class="table">
+    <thead><tr><th>Sous-traitant</th><th>Fonction</th><th>Localisation</th><th>Garanties</th></tr></thead>
+    <tbody>
+      <tr><td>[Hébergeur]</td><td>Hébergement applicatif</td><td>[Pays]</td><td>[Contrat, chiffrement, accès restreint]</td></tr>
+      <tr><td>[Stockage S3]</td><td>Stockage privé des logos</td><td>[Région]</td><td>[Bucket privé, chiffrement au repos]</td></tr>
+      <tr><td>[SMTP]</td><td>E-mails transactionnels</td><td>[Pays]</td><td>[DPA du fournisseur]</td></tr>
+      <tr><td>[Paiement]</td><td>Paiement des abonnements</td><td>[Pays]</td><td>[Conformité PCI-DSS du prestataire]</td></tr>
+      <tr><td>[Sentry / supervision]</td><td>Supervision des erreurs</td><td>[Région]</td><td>[Données personnelles désactivées]</td></tr>
+    </tbody>
+  </table>
+</article>
+{% endblock %}

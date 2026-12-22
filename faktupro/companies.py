@@ -9,7 +9,8 @@ from werkzeug.security import generate_password_hash
 from .billing import quota_problem
 from .currency import CURRENCIES, DEFAULT_CURRENCY
 from .db import get_db
-from .decorators import user_required
+from .decorators import user_required, verified_email_required
+from .security import start_user_session
 from .tenancy import active_company_for_user, create_company_for_user, user_companies
 from .tokens import find_invitation
 from .utils import clean_line, log_activity, password_problem
@@ -27,7 +28,7 @@ def index():
 
 
 @bp.route("/nouvelle", methods=["GET", "POST"])
-@user_required
+@verified_email_required
 def onboarding():
     db = get_db()
     existing = db.execute("SELECT COUNT(*) FROM memberships WHERE user_id = ? AND is_active = 1", (g.user["id"],)).fetchone()[0]
@@ -106,6 +107,9 @@ def accept(token: str):
     errors = {}
     if request.method == "POST":
         if g.get("user"):
+            if not g.user.get("email_verified_at"):
+                flash("Vérifiez votre adresse e-mail pour accepter cette invitation.", "warning")
+                return redirect(url_for("auth.security"))
             if g.user["email"].lower() != invitation["email"].lower():
                 flash("Cette invitation a été émise pour une autre adresse e-mail.", "error")
                 return redirect(url_for("invitations.accept", token=token))
@@ -153,13 +157,12 @@ def accept(token: str):
             user = {"id": user_id, "name": name, "email": invitation["email"], "role": invitation["role"]}
             g.user = dict(user, is_superadmin=0)
             g.company = active_company_for_user(db, user_id, invitation["company_id"])
-            session.clear()
-            session.permanent = True
-            session["_csrf"] = secrets.token_urlsafe(32)
-            session["user_id"] = user_id
-            session["session_epoch"] = 0
-            session["company_id"] = invitation["company_id"]
             log_activity(db, "invitation", "utilisateur", user_id, f"A rejoint {invitation['company_name']}")
+            db.commit()
+            start_user_session(
+                db, user, 0, invitation["company_id"],
+                request.remote_addr or "", request.headers.get("User-Agent", ""),
+            )
             db.commit()
             flash(f"Bienvenue ! Vous avez rejoint « {invitation['company_name']} ».", "success")
             return redirect(url_for("main.dashboard"))

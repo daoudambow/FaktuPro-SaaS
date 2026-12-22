@@ -35,6 +35,30 @@ def create_app(test_config: dict | None = None) -> Flask:
         secret_key = secrets.token_hex(32)
         app.logger.warning("SECRET_KEY absente : clé temporaire générée (développement uniquement).")
 
+    try:
+        idle_minutes = int(os.environ.get("SESSION_IDLE_MINUTES") or "120")
+    except ValueError:
+        idle_minutes = 120
+    try:
+        require_superadmin_2fa = os.environ.get("REQUIRE_SUPERADMIN_2FA")
+        if require_superadmin_2fa is None:
+            require_superadmin_2fa = "1" if is_production else "0"
+        require_superadmin_2fa = str(require_superadmin_2fa).strip().lower() in ("1", "true", "yes", "on")
+    except Exception:
+        require_superadmin_2fa = is_production
+    require_admin_2fa = str(os.environ.get("REQUIRE_ADMIN_2FA") or "0").strip().lower() in ("1", "true", "yes", "on")
+    try:
+        backup_keep = max(0, int(os.environ.get("BACKUP_KEEP") or "14"))
+    except ValueError:
+        backup_keep = 14
+    try:
+        auto_backup_hours = max(0.0, float(os.environ.get("AUTO_BACKUP_HOURS") or "24"))
+    except ValueError:
+        auto_backup_hours = 24.0
+    auto_backup_enabled = str(os.environ.get("AUTO_BACKUP_ENABLED") or "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
     app.config.from_mapping(
         SECRET_KEY=secret_key,
         DATABASE=(os.environ.get("DATABASE_PATH") or "").strip()
@@ -44,8 +68,20 @@ def create_app(test_config: dict | None = None) -> Flask:
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=is_production,
+        SESSION_COOKIE_NAME="__Host-faktupro" if is_production else "faktupro_session",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
         MAX_CONTENT_LENGTH=2 * 1024 * 1024,
+        SESSION_IDLE_MINUTES=max(0, idle_minutes),
+        REQUIRE_SUPERADMIN_2FA=require_superadmin_2fa,
+        REQUIRE_ADMIN_2FA=require_admin_2fa,
+        ENCRYPTION_KEY=(os.environ.get("ENCRYPTION_KEY") or "").strip(),
+        BACKUP_DIR=(os.environ.get("BACKUP_DIR") or "").strip(),
+        BACKUP_ENCRYPTION_KEY=(os.environ.get("BACKUP_ENCRYPTION_KEY") or "").strip(),
+        BACKUP_KEEP=backup_keep,
+        AUTO_BACKUP_HOURS=auto_backup_hours,
+        AUTO_BACKUP_ENABLED=auto_backup_enabled,
+        ALERT_WEBHOOK_URL=(os.environ.get("ALERT_WEBHOOK_URL") or "").strip(),
+        PREFERRED_URL_SCHEME="https" if is_production else "http",
     )
     if test_config:
         app.config.update(test_config)
@@ -80,6 +116,27 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     db_module.init_db(app.config["DATABASE"])
     app.teardown_appcontext(db_module.close_db)
+
+    # Supervision applicative (optionnelle, activée par SENTRY_DSN).
+    sentry_dsn = (os.environ.get("SENTRY_DSN") or "").strip()
+    if sentry_dsn and not app.config.get("TESTING"):
+        try:
+            import sentry_sdk
+            from sentry_sdk.integrations.flask import FlaskIntegration
+
+            try:
+                traces = float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE") or "0")
+            except ValueError:
+                traces = 0.0
+            sentry_sdk.init(
+                dsn=sentry_dsn,
+                integrations=[FlaskIntegration()],
+                traces_sample_rate=max(0.0, min(1.0, traces)),
+                send_default_pii=False,
+                environment=env,
+            )
+        except Exception:
+            app.logger.exception("Initialisation Sentry impossible")
 
     # Blueprints
     from .admin import bp as admin_bp
@@ -148,6 +205,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         if request.endpoint == "static":
             return None
 
+        try:
+            from .backups import maybe_auto_backup
+
+            maybe_auto_backup(app)
+        except Exception:
+            app.logger.exception("Vérification de sauvegarde automatique impossible")
+
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _csrf_exempt(request.endpoint):
             sent_token = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
             stored_token = session.get("_csrf") or ""
@@ -159,16 +223,26 @@ def create_app(test_config: dict | None = None) -> Flask:
         if user_id:
             row = db.execute(
                 "SELECT id, name, email, role, is_active, session_epoch, is_superadmin, email_verified_at, "
-                "last_company_id FROM users WHERE id = ?",
+                "last_company_id, totp_enabled FROM users WHERE id = ?",
                 (user_id,),
             ).fetchone()
             epoch = session.get("session_epoch", -1)
+            session_ok = False
             if (
                 row
                 and row["is_active"]
                 and isinstance(epoch, int)
                 and epoch == int(row["session_epoch"])
             ):
+                from .security import touch_session
+
+                sid = session.get("session_id") or ""
+                idle = int(app.config.get("SESSION_IDLE_MINUTES") or 0)
+                if sid:
+                    session_ok = touch_session(db, row["id"], sid, idle)
+                    # Persiste notamment la révocation d'une session inactive.
+                    db.commit()
+            if session_ok:
                 g.user = dict(row)
                 preferred = session.get("company_id") or row["last_company_id"]
                 company = active_company_for_user(db, row["id"], preferred)
@@ -187,10 +261,41 @@ def create_app(test_config: dict | None = None) -> Flask:
                             db.rollback()
                 else:
                     session.pop("company_id", None)
+
+                require_2fa = (
+                    (
+                        app.config.get("REQUIRE_SUPERADMIN_2FA")
+                        and int(row["is_superadmin"] or 0)
+                    )
+                    or (
+                        app.config.get("REQUIRE_ADMIN_2FA")
+                        and (g.user.get("role") == "admin" or row["role"] == "admin")
+                    )
+                ) and not int(row["totp_enabled"] or 0)
+                if require_2fa:
+                    endpoint = request.endpoint or ""
+                    exempt = (
+                        endpoint in ("auth.logout", "health", "static")
+                        or endpoint.startswith("auth.security")
+                    )
+                    if not exempt:
+                        flash("Activez la double authentification pour sécuriser votre compte administrateur.", "warning")
+                        return redirect(url_for("auth.security"))
             else:
                 session.pop("user_id", None)
                 session.pop("session_epoch", None)
+                session.pop("session_id", None)
                 session.pop("company_id", None)
+                endpoint = request.endpoint or ""
+                public = (
+                    endpoint in ("main.index", "health", "static")
+                    or endpoint.startswith("auth.")
+                    or endpoint.startswith("invitations.")
+                    or endpoint.startswith("billing.webhook")
+                )
+                if not public:
+                    flash("Votre session a expiré. Veuillez vous reconnecter.", "warning")
+                    return redirect(url_for("auth.login"))
 
         try:
             user_count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
@@ -222,6 +327,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if app.config.get("IS_PRODUCTION"):
@@ -303,6 +410,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         if isinstance(exc, HTTPException):
             return exc
         app.logger.exception("Erreur non gérée")
+        if not app.config.get("TESTING"):
+            try:
+                from .monitoring import notify_alert
+
+                notify_alert(app, "Erreur serveur 500 sur FaktuPro", f"Route : {request.path}")
+            except Exception:
+                pass
         return _server_error(exc)
 
     # ------------------------------------------------------------------
@@ -312,9 +426,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     def health():
         try:
             db_module.get_db().execute("SELECT 1").fetchone()
-            return {"status": "ok"}, 200
+            return {"status": "ok", "database": "ok"}, 200
         except Exception:
-            return {"status": "error"}, 503
+            return {"status": "error", "database": "error"}, 503
 
     # ------------------------------------------------------------------
     # Commandes CLI
@@ -326,6 +440,77 @@ def create_app(test_config: dict | None = None) -> Flask:
         """Crée ou migre les tables de la base."""
         db_module.init_db(app.config["DATABASE"])
         click.echo(f"Base initialisée : {app.config['DATABASE']}")
+
+    @app.cli.command("backup-create")
+    def cli_backup_create():
+        """Crée une sauvegarde chiffrée immédiate de la base."""
+        from .backups import create_backup
+
+        try:
+            result = create_backup()
+        except Exception as exc:
+            raise click.ClickException(str(exc))
+        click.echo(f"Sauvegarde chiffrée créée : {result['path']} ({result['size']} octets)")
+
+    @app.cli.command("backup-auto")
+    def cli_backup_auto():
+        """Crée une sauvegarde si l'intervalle automatique est atteint."""
+        from .backups import run_auto_backup
+
+        try:
+            result = run_auto_backup()
+        except Exception as exc:
+            raise click.ClickException(str(exc))
+        if result:
+            click.echo(f"Sauvegarde chiffrée créée : {result['path']} ({result['size']} octets)")
+        else:
+            click.echo("Aucune sauvegarde nécessaire (intervalle non atteint ou sauvegarde désactivée).")
+
+    @app.cli.command("backup-list")
+    def cli_backup_list():
+        """Liste les sauvegardes disponibles."""
+        from .backups import list_backups
+
+        items = list_backups()
+        if not items:
+            click.echo("Aucune sauvegarde.")
+            return
+        for item in items:
+            click.echo(f"{item['name']}  {item['size']} octets  {item['modified_at']}")
+
+    @app.cli.command("backup-verify")
+    @click.argument("backup_file")
+    def cli_backup_verify(backup_file):
+        """Vérifie le déchiffrement et l'intégrité d'une sauvegarde."""
+        from .backups import verify_backup
+
+        try:
+            result = verify_backup(backup_file)
+        except Exception as exc:
+            raise click.ClickException(str(exc))
+        click.echo(f"Sauvegarde valide : {result['path']} ({result['size']} octets)")
+
+    @app.cli.command("backup-restore")
+    @click.argument("backup_file")
+    @click.option("--yes", is_flag=True, help="Confirme la restauration sans demander de confirmation.")
+    def cli_backup_restore(backup_file, yes):
+        """Restaure une sauvegarde chiffrée après vérification."""
+        from .backups import restore_backup, verify_backup
+
+        try:
+            verify_backup(backup_file)
+        except Exception as exc:
+            raise click.ClickException(str(exc))
+        if not yes and not click.confirm("La base courante sera remplacée par la sauvegarde. Continuer ?"):
+            raise click.Abort()
+        try:
+            result = restore_backup(backup_file)
+        except Exception as exc:
+            raise click.ClickException(str(exc))
+        click.echo(
+            f"Base restaurée : {result['path']} "
+            f"(copie de sécurité : {result['safety_copy'] or 'aucune'})"
+        )
 
     @app.cli.command("seed-demo")
     @click.option("--email", default="", help="E-mail du compte propriétaire (crée l'entreprise de démo si besoin).")

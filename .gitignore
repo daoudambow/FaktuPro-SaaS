@@ -6,5 +6,7 @@ venv/
 instance/
 *.sqlite
 *.sqlite-*
+*.fpbackup
+*.before-restore
 .pytest_cache/
 .DS_Store

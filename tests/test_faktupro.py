@@ -874,7 +874,7 @@ class AdminTests(FaktuProTestCase):
         self.assertIn("Rôle invalide", html)
         self.assertIn("obligatoire", html)
         self.assertIn("déjà utilisée", html)
-        self.assertIn("au moins 8 caractères", html)
+        self.assertIn("au moins 12 caractères", html)
         self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM users")["n"], 1)
 
     def test_settings_update_and_invoice_defaults(self):

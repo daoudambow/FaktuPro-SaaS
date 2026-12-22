@@ -112,6 +112,11 @@
         {{ icon('shield') }}<span>Console superadmin</span>
       </a>
       {% endif %}
+
+      <p class="nav-label">Mon compte</p>
+      <a class="nav-link {{ 'active' if request.endpoint in ('auth.profile', 'auth.security') }}" href="{{ url_for('auth.security') }}">
+        {{ icon('shield') }}<span>Sécurité du compte</span>
+      </a>
     </nav>
 
     <div class="sidebar-foot">
@@ -143,6 +148,12 @@
 
     <main class="page">
       {% include "_flashes.html" %}
+      {% if not g.user.email_verified_at %}
+      <div class="alert alert-warning" role="status">
+        <span class="alert-icon">{{ icon('mail', 18) }}</span>
+        <p class="alert-text">Votre adresse e-mail n'est pas encore vérifiée. <a class="link" href="{{ url_for('auth.security') }}">Vérifier mon e-mail</a></p>
+      </div>
+      {% endif %}
       {% if subscription_state and subscription_state.warning and subscription_state.access_allowed %}
       <div class="alert alert-warning" role="status">
         <span class="alert-icon">{{ icon('alert-triangle', 18) }}</span>
@@ -154,7 +165,7 @@
 
     <footer class="app-footer">
       <span><strong>FaktuPro</strong> — facturation, clients &amp; stock pour l'Afrique</span>
-      <span>{% if g.company %}{{ g.company.name }} · {{ g.company.base_currency }}{% else %}SaaS multi-entreprises{% endif %}</span>
+      <span>{% if g.company %}{{ g.company.name }} · {{ g.company.base_currency }}{% else %}SaaS multi-entreprises{% endif %} · <a class="link" href="{{ url_for('main.legal_privacy') }}">Confidentialité</a> · <a class="link" href="{{ url_for('main.legal_cgu') }}">CGU</a></span>
     </footer>
   </div>
 </div>

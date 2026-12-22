@@ -1,0 +1,87 @@
+# FaktuPro — exemple de reverse proxy Nginx derrière Cloudflare
+# Adapter server_name, chemins de certificats et adresse upstream.
+# Ce fichier est un modèle à installer sur le serveur (pas lu par Flask).
+
+# Limitation de débit au niveau du proxy (complément au rate limiting applicatif).
+limit_req_zone $binary_remote_addr zone=faktupro_auth:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=faktupro_general:10m rate=120r/m;
+
+upstream faktupro_app {
+    server 127.0.0.1:8000;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name faktupro.africa www.faktupro.africa;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name faktupro.africa www.faktupro.africa;
+
+    # Certificat d'origine Cloudflare (Full Strict) ou Let's Encrypt.
+    ssl_certificate     /etc/ssl/certs/faktupro-origin.pem;
+    ssl_certificate_key /etc/ssl/private/faktupro-origin.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    # Restaurer l'IP réelle du client envoyée par Cloudflare.
+    # Mettre à jour la liste depuis https://www.cloudflare.com/ips/
+    set_real_ip_from 173.245.48.0/20;
+    set_real_ip_from 103.21.244.0/22;
+    set_real_ip_from 104.16.0.0/13;
+    set_real_ip_from 172.64.0.0/13;
+    real_ip_header CF-Connecting-IP;
+
+    # Le serveur d'origine ne doit accepter que Cloudflare (pare-feu réseau en complément).
+    client_max_body_size 2m;
+    server_tokens off;
+
+    # En-têtes de sécurité (complément à ceux de Flask).
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    location = /sante {
+        proxy_pass http://faktupro_app;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        access_log off;
+    }
+
+    location ~ ^/(login|login/2fa|inscription|mot-de-passe-oublie|renvoyer-verification) {
+        limit_req zone=faktupro_auth burst=5 nodelay;
+        proxy_pass http://faktupro_app;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+
+    location / {
+        limit_req zone=faktupro_general burst=30 nodelay;
+        proxy_pass http://faktupro_app;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # Une seule valeur : Flask ProxyFix (PROXY_COUNT=1) retrouve l'IP cliente.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_read_timeout 60s;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+
+    # Interdire les fichiers sensibles à la racine web (le proxy ne sert que Flask).
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Vérification 2FA{% endblock %}
+{% block body_class %}auth-body{% endblock %}
+
+{% block public_content %}
+<div class="auth-layout">
+  <section class="auth-hero">
+    <div class="auth-hero-inner">
+      <a href="{{ url_for('main.index') }}" class="brand brand-light">
+        <span class="brand-mark">{{ icon('wallet', 22) }}</span>
+        <span class="brand-text">Faktu<span>Pro</span></span>
+      </a>
+      <div class="auth-hero-copy">
+        <span class="eyebrow eyebrow-light">Sécurité renforcée</span>
+        <h2>Une dernière étape pour protéger votre espace.</h2>
+        <p>Votre compte est protégé par la double authentification. Saisissez le code à 6 chiffres de votre application ou l'un de vos codes de secours.</p>
+      </div>
+      <ul class="auth-features">
+        <li>{{ icon('shield', 18) }}<span>Double authentification TOTP</span></li>
+        <li>{{ icon('key', 18) }}<span>Codes de secours à usage unique</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card">
+      <span class="eyebrow">Vérification</span>
+      <h1>Code de sécurité</h1>
+      <p class="muted">Compte : <strong>{{ email }}</strong></p>
+
+      <form method="post" action="{{ url_for('auth.login_2fa') }}" class="form-stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="code">Code 2FA ou code de secours</label>
+          <input class="input" type="text" id="code" name="code" inputmode="text" autocomplete="one-time-code" placeholder="123456 ou XXXXX-XXXXX" required autofocus>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg btn-block">
+          {{ icon('shield', 18) }} Vérifier et se connecter
+        </button>
+      </form>
+
+      <p class="auth-switch"><a class="link" href="{{ url_for('auth.login') }}">Revenir à la connexion</a></p>
+    </div>
+  </section>
+</div>
+{% endblock %}

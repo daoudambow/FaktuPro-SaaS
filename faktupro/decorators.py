@@ -52,6 +52,21 @@ def admin_required(view):
     return wrapped
 
 
+def verified_email_required(view):
+    """Exige une adresse e-mail vérifiée pour les actions sensibles."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not g.get("user"):
+            flash("Veuillez vous connecter pour continuer.", "warning")
+            return redirect(url_for("auth.login"))
+        if not g.user.get("email_verified_at"):
+            flash("Vérifiez votre adresse e-mail pour continuer.", "warning")
+            return redirect(url_for("auth.security"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
 def platform_admin_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):

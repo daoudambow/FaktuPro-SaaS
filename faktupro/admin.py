@@ -1,12 +1,14 @@
 """Administration : utilisateurs, journal d'activité, paramètres et devises."""
 from __future__ import annotations
 
+import csv
+import io
 import math
 import re
 import secrets
 from pathlib import Path
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import generate_password_hash
 
 from .billing import quota_problem
@@ -59,8 +61,14 @@ def _delete_logo(filename: str) -> None:
     if not filename:
         return
     try:
-        (branding_dir() / Path(filename).name).unlink()
-    except OSError:
+        from .storage import delete_logo
+
+        cid = g.company["id"] if g.get("company") else None
+        if cid:
+            delete_logo(cid, filename)
+        else:
+            (branding_dir() / Path(filename).name).unlink()
+    except Exception:
         pass
 
 
@@ -267,6 +275,46 @@ def journal():
     return render_template("admin/journal.html", logs=rows, page=page, pages=pages, total=total)
 
 
+def _csv_safe(value) -> str:
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+@bp.get("/journal/export.csv")
+@admin_required
+def journal_export():
+    db = get_db()
+    cid = g.company["id"]
+    rows = db.execute(
+        "SELECT created_at, user_name, action, entity, entity_id, details, ip "
+        "FROM activity_log WHERE company_id = ? ORDER BY id ASC",
+        (cid,),
+    ).fetchall()
+    buffer = io.StringIO()
+    buffer.write("\ufeff")
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(["Date", "Utilisateur", "Action", "Entité", "ID entité", "Détails", "Adresse IP"])
+    for row in rows:
+        writer.writerow([
+            _csv_safe(row["created_at"]),
+            _csv_safe(row["user_name"]),
+            _csv_safe(row["action"]),
+            _csv_safe(row["entity"]),
+            row["entity_id"] if row["entity_id"] is not None else "",
+            _csv_safe(row["details"]),
+            _csv_safe(row["ip"]),
+        ])
+    log_activity(db, "export", "journal", None, f"{len(rows)} événement(s) exporté(s) en CSV")
+    db.commit()
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="faktupro_journal_audit.csv"'},
+    )
+
+
 @bp.route("/parametres", methods=["GET", "POST"])
 @admin_required
 def settings():
@@ -369,10 +417,10 @@ def settings():
                 old_logo = current.get("company_logo", "")
                 new_logo = old_logo
                 if logo_bytes:
-                    folder = branding_dir()
-                    folder.mkdir(parents=True, exist_ok=True)
+                    from .storage import save_logo
+
                     new_logo = f"logo_{secrets.token_hex(8)}.{logo_ext}"
-                    (folder / new_logo).write_bytes(logo_bytes)
+                    save_logo(cid, new_logo, logo_bytes)
                 elif request.form.get("remove_logo"):
                     new_logo = ""
                 data["company_logo"] = new_logo
@@ -405,9 +453,9 @@ def settings():
                 db.commit()
                 flash("Paramètres enregistrés.", "success")
                 return redirect(url_for("admin.settings"))
-            except OSError:
+            except Exception:
                 db.rollback()
-                errors["company_logo"] = "Impossible d'enregistrer le logo. Vérifiez les droits d'écriture du dossier."
+                errors["company_logo"] = "Impossible d'enregistrer le logo. Vérifiez la configuration de stockage."
 
     return render_template(
         "admin/settings.html",

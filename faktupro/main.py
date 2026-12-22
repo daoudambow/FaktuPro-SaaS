@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from flask import Blueprint, abort, g, redirect, render_template, send_from_directory, url_for
+from flask import Blueprint, Response, abort, g, redirect, render_template, url_for
 
 from .billing import list_plans
 from .currency import base_amount_sql
@@ -42,14 +42,38 @@ def index():
     return render_template("public/landing.html", plans=plans)
 
 
+@bp.get("/conditions-utilisation")
+def legal_cgu():
+    return render_template("legal/cgu.html")
+
+
+@bp.get("/confidentialite")
+def legal_privacy():
+    return render_template("legal/confidentialite.html")
+
+
+@bp.get("/dpa")
+def legal_dpa():
+    return render_template("legal/dpa.html")
+
+
 @bp.get("/branding/logo")
 @login_required
 def branding_logo():
     settings = get_settings(get_db())
     filename = settings.get("company_logo", "")
-    if not filename:
+    if not filename or not g.get("company"):
         abort(404)
-    return send_from_directory(branding_dir(), filename, max_age=0)
+    from .storage import read_logo
+
+    result = read_logo(g.company["id"], filename)
+    if not result:
+        abort(404)
+    data, content_type = result
+    response = Response(data, mimetype=content_type)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Disposition"] = "inline"
+    return response
 
 
 @bp.get("/dashboard")

@@ -41,6 +41,7 @@
       </div>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Enregistrer les modifications</button>
+        <a class="btn btn-secondary" href="{{ url_for('auth.security') }}">{{ icon('shield', 17) }} Sécurité du compte</a>
       </div>
     </form>
   </section>
@@ -65,7 +66,7 @@
           <input class="input" type="password" id="new_password" name="new_password" autocomplete="new-password" required>
           <button type="button" class="input-btn" data-toggle-password="#new_password">Afficher</button>
         </div>
-        <p class="hint">8 caractères minimum, avec au moins une lettre et un chiffre.</p>
+        <p class="hint">12 caractères minimum, avec au moins une lettre et un chiffre. Les mots de passe courants sont refusés.</p>
       </div>
       <div class="field">
         <label for="confirm_password">Confirmer le nouveau mot de passe</label>

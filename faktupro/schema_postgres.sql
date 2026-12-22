@@ -1,0 +1,312 @@
+-- FaktuPro SaaS — schéma PostgreSQL 15+ (cible de migration, voir tools/migrate_sqlite_to_postgres.py)
+-- Les horodatages restent stockés en texte UTC "YYYY-MM-DD HH:MM:SS" pour rester compatibles
+-- avec les requêtes applicatives existantes.
+
+CREATE OR REPLACE FUNCTION faktupro_utc_now() RETURNS TEXT AS $$
+    SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+$$ LANGUAGE sql STABLE;
+
+CREATE TABLE IF NOT EXISTS plans (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price_monthly BIGINT NOT NULL DEFAULT 0 CHECK (price_monthly >= 0),
+    price_yearly BIGINT NOT NULL DEFAULT 0 CHECK (price_yearly >= 0),
+    max_users INTEGER,
+    max_clients INTEGER,
+    max_products INTEGER,
+    max_invoices_month INTEGER,
+    multi_currency INTEGER NOT NULL DEFAULT 0 CHECK (multi_currency IN (0, 1)),
+    advanced_reports INTEGER NOT NULL DEFAULT 0 CHECK (advanced_reports IN (0, 1)),
+    exports INTEGER NOT NULL DEFAULT 1 CHECK (exports IN (0, 1)),
+    support_level TEXT NOT NULL DEFAULT 'email',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS currencies (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    decimals INTEGER NOT NULL DEFAULT 2 CHECK (decimals >= 0 AND decimals <= 4),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    session_epoch INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    last_login TEXT,
+    is_superadmin INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
+    email_verified_at TEXT,
+    last_company_id BIGINT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (totp_enabled IN (0, 1)),
+    totp_secret TEXT NOT NULL DEFAULT '',
+    totp_confirmed_at TEXT,
+    totp_last_step BIGINT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower ON users (LOWER(email));
+
+CREATE TABLE IF NOT EXISTS companies (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    legal_form TEXT NOT NULL DEFAULT '',
+    base_currency TEXT NOT NULL DEFAULT 'XOF',
+    country TEXT NOT NULL DEFAULT '',
+    timezone TEXT NOT NULL DEFAULT 'Africa/Dakar',
+    locale TEXT NOT NULL DEFAULT 'fr',
+    owner_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_companies_slug_lower ON companies (LOWER(slug));
+
+CREATE TABLE IF NOT EXISTS memberships (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    UNIQUE (company_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (company_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS company_currencies (
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    currency_code TEXT NOT NULL REFERENCES currencies(code),
+    rate_to_base DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (rate_to_base > 0),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    PRIMARY KEY (company_id, currency_code)
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL UNIQUE REFERENCES companies(id) ON DELETE CASCADE,
+    plan_code TEXT NOT NULL REFERENCES plans(code),
+    status TEXT NOT NULL DEFAULT 'trialing'
+        CHECK (status IN ('trialing', 'active', 'past_due', 'suspended', 'cancelled')),
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'yearly')),
+    trial_ends_at TEXT,
+    current_period_start TEXT,
+    current_period_end TEXT,
+    cancel_at_period_end INTEGER NOT NULL DEFAULT 0 CHECK (cancel_at_period_end IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS billing_transactions (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    subscription_id BIGINT REFERENCES subscriptions(id) ON DELETE SET NULL,
+    reference TEXT NOT NULL UNIQUE,
+    provider TEXT NOT NULL DEFAULT 'manual',
+    provider_ref TEXT NOT NULL DEFAULT '',
+    plan_code TEXT NOT NULL REFERENCES plans(code),
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'yearly')),
+    amount BIGINT NOT NULL CHECK (amount >= 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed', 'cancelled')),
+    checkout_url TEXT NOT NULL DEFAULT '',
+    paid_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    company TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    ninea TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS products (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sku TEXT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT 'pièce',
+    price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
+    cost BIGINT NOT NULL DEFAULT 0 CHECK (cost >= 0),
+    stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+    stock_alert INTEGER NOT NULL DEFAULT 5 CHECK (stock_alert >= 0),
+    is_service INTEGER NOT NULL DEFAULT 0 CHECK (is_service IN (0, 1)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_products_company_sku_lower
+    ON products (company_id, LOWER(sku)) WHERE sku IS NOT NULL AND sku <> '';
+
+CREATE TABLE IF NOT EXISTS invoices (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    number TEXT NOT NULL,
+    client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'sent', 'partial', 'paid', 'cancelled')),
+    issue_date TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    subtotal BIGINT NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
+    discount BIGINT NOT NULL DEFAULT 0 CHECK (discount >= 0),
+    tax_rate DOUBLE PRECISION NOT NULL DEFAULT 18 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+    tax_amount BIGINT NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
+    total BIGINT NOT NULL DEFAULT 0 CHECK (total >= 0),
+    amount_paid BIGINT NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    exchange_rate DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    sent_at TEXT,
+    cancelled_at TEXT,
+    UNIQUE (company_id, number)
+);
+
+CREATE TABLE IF NOT EXISTS invoice_items (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    invoice_id BIGINT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
+    description TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_price BIGINT NOT NULL CHECK (unit_price >= 0),
+    line_total BIGINT NOT NULL CHECK (line_total >= 0),
+    position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    invoice_id BIGINT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    method TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    paid_at TEXT NOT NULL,
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT REFERENCES companies(id) ON DELETE CASCADE,
+    user_id BIGINT,
+    user_name TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    entity TEXT NOT NULL DEFAULT '',
+    entity_id BIGINT,
+    details TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS invitations (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    token_hash TEXT NOT NULL UNIQUE,
+    invited_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    expires_at TEXT NOT NULL,
+    accepted_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+CREATE INDEX IF NOT EXISTS idx_invitations_company_email ON invitations (company_id, LOWER(email));
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id BIGSERIAL PRIMARY KEY,
+    scope_key TEXT NOT NULL,
+    attempted_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    to_email TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id BIGSERIAL PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    last_seen_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS user_backup_codes (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL UNIQUE,
+    used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE TABLE IF NOT EXISTS totp_pending (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_memberships_company ON memberships(company_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_clients_company ON clients(company_id, LOWER(name));
+CREATE INDEX IF NOT EXISTS idx_products_company ON products(company_id, LOWER(name));
+CREATE INDEX IF NOT EXISTS idx_invoices_company ON invoices(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(company_id, issue_date);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_company ON invoice_items(company_id);
+CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_payments_company ON payments(company_id, paid_at);
+CREATE INDEX IF NOT EXISTS idx_activity_company ON activity_log(company_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
+CREATE INDEX IF NOT EXISTS idx_invitations_company ON invitations(company_id, email);
+CREATE INDEX IF NOT EXISTS idx_login_attempts_key ON login_attempts(scope_key, attempted_at);
+CREATE INDEX IF NOT EXISTS idx_billing_company ON billing_transactions(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_backup_codes_user ON user_backup_codes(user_id, used_at);

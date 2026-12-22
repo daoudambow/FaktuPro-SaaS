@@ -54,7 +54,7 @@
         <div class="field">
           <label for="password">Mot de passe <span class="req">*</span></label>
           <div class="input-with-btn">
-            <input class="input {{ 'input-error' if errors.get('password') }}" type="password" id="password" name="password" autocomplete="new-password" placeholder="8 caractères minimum" required>
+            <input class="input {{ 'input-error' if errors.get('password') }}" type="password" id="password" name="password" autocomplete="new-password" placeholder="12 caractères minimum" required>
             <button type="button" class="input-btn" data-toggle-password="#password">Afficher</button>
           </div>
           {% if errors.get('password') %}<p class="field-error">{{ errors.get('password') }}</p>{% endif %}
@@ -65,7 +65,7 @@
           {% if errors.get('confirm_password') %}<p class="field-error">{{ errors.get('confirm_password') }}</p>{% endif %}
         </div>
       </div>
-      <p class="hint">Le mot de passe doit contenir au moins 8 caractères, avec au moins une lettre et un chiffre.</p>
+      <p class="hint">Le mot de passe doit contenir au moins 12 caractères, avec au moins une lettre et un chiffre. Les mots de passe courants sont refusés.</p>
       {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
       {% if errors.get('quota') %}<p class="field-error">{{ errors.get('quota') }}</p>{% endif %}
       <button type="submit" class="btn btn-primary btn-lg btn-block">{{ icon('users', 18) }} Créer mon compte et rejoindre l'entreprise</button>

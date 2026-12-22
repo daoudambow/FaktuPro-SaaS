@@ -44,3 +44,7 @@
   {% endif %}
 </section>
 {% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-secondary" href="{{ url_for('admin.journal_export') }}">{{ icon('download', 17) }} Exporter en CSV</a>
+{% endblock %}

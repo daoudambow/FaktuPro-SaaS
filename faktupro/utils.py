@@ -134,15 +134,41 @@ def is_valid_email(value: str) -> bool:
     return bool(EMAIL_RE.match(value or "")) and len(value or "") <= 180
 
 
+PASSWORD_MIN_LENGTH = 12
+
+_COMMON_PASSWORDS = {
+    "password1234", "password12345", "password123456", "motdepasse123", "motdepasse1234",
+    "123456789012", "1234567890123", "azertyuiop12", "qwerty123456", "admin1234567",
+    "faktupro1234", "welcome12345", "iloveyou1234", "soleil123456", "senegal12345",
+    "abidjan12345", "dakar1234567", "entreprise12", "administrateur", "administrateur1",
+}
+_COMMON_FRAGMENTS = ("password", "motdepasse", "123456789", "azerty", "qwerty", "faktupro")
+
+
 def password_problem(password: str) -> str | None:
     """Retourne un message d'erreur si le mot de passe ne respecte pas la politique."""
-    if not isinstance(password, str) or len(password) < 8:
-        return "Le mot de passe doit contenir au moins 8 caractères."
+    if not isinstance(password, str) or len(password) < PASSWORD_MIN_LENGTH:
+        return f"Le mot de passe doit contenir au moins {PASSWORD_MIN_LENGTH} caractères."
     if len(password) > 128:
         return "Le mot de passe est trop long (128 caractères maximum)."
     if not re.search(r"[A-Za-zÀ-ÿ]", password) or not re.search(r"\d", password):
         return "Le mot de passe doit contenir au moins une lettre et un chiffre."
+    lowered = password.lower()
+    if lowered in _COMMON_PASSWORDS or any(fragment in lowered for fragment in _COMMON_FRAGMENTS):
+        return "Ce mot de passe est trop courant. Choisissez une combinaison plus unique."
+    if len(set(password)) < 5:
+        return "Ce mot de passe est trop répétitif. Choisissez une combinaison plus unique."
     return None
+
+
+def is_email_verified(user) -> bool:
+    if not user:
+        return False
+    try:
+        value = user["email_verified_at"]
+    except (KeyError, TypeError, IndexError):
+        value = getattr(user, "email_verified_at", None)
+    return bool(value)
 
 
 def safe_next_url(target: str | None, fallback: str) -> str:

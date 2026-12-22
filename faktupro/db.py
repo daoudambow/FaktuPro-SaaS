@@ -186,6 +186,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "is_superadmin": "INTEGER NOT NULL DEFAULT 0",
             "email_verified_at": "TEXT",
             "last_company_id": "INTEGER",
+            "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "totp_secret": "TEXT NOT NULL DEFAULT ''",
+            "totp_confirmed_at": "TEXT",
+            "totp_last_step": "INTEGER NOT NULL DEFAULT 0",
         },
         "companies": {
             "timezone": "TEXT NOT NULL DEFAULT 'Africa/Dakar'",

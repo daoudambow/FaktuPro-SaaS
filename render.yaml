@@ -10,12 +10,34 @@ services:
         value: production
       - key: SECRET_KEY
         generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: BACKUP_ENCRYPTION_KEY
+        generateValue: true
       - key: APP_URL
         sync: false
       - key: DATABASE_PATH
         value: /app/instance/faktupro.sqlite
       - key: PROXY_COUNT
         value: "1"
+      - key: SESSION_IDLE_MINUTES
+        value: "120"
+      - key: REQUIRE_SUPERADMIN_2FA
+        value: "1"
+      - key: REQUIRE_ADMIN_2FA
+        value: "0"
+      - key: AUTO_BACKUP_ENABLED
+        value: "1"
+      - key: AUTO_BACKUP_HOURS
+        value: "24"
+      - key: BACKUP_KEEP
+        value: "14"
+      - key: STORAGE_BACKEND
+        value: local
+      - key: SENTRY_DSN
+        sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
       - key: PAYMENT_PROVIDER
         value: manual
       - key: MAIL_FROM

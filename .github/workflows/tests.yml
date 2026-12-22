@@ -14,6 +14,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Installer les dépendances
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          pip install pip-audit
+      - name: Vérifier la syntaxe Python
+        run: python -m compileall -q faktupro tools
+      - name: Audit des dépendances (pip-audit)
+        run: pip-audit -r requirements.txt
       - name: Lancer la suite de tests
         run: python -m unittest discover -s tests -v

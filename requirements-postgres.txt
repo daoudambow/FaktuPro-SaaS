@@ -1,0 +1,2 @@
+# Dépendances optionnelles pour la cible PostgreSQL (migration de données)
+psycopg[binary]>=3.2,<4.0

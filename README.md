@@ -5,11 +5,13 @@
 - **Multi-entreprises** : un utilisateur peut appartenir à plusieurs entreprises, avec un sélecteur d'entreprise et une isolation stricte des données (`company_id` sur toutes les tables métier).
 - **Multidevises** : 39 devises africaines et internationales, devise de base par entreprise, taux de change configurable, factures et paiements dans la devise choisie, consolidation dans la devise de base.
 - **Abonnements** : essai gratuit de 14 jours, formules Starter / Professional / Business, quotas et activation manuelle ou via Flutterwave / Paystack / CinetPay.
-- **Authentification complète** : inscription, vérification d'e-mail, mot de passe oublié, invitations d'équipe, limitation des tentatives de connexion.
+- **Authentification complète** : inscription, vérification d'e-mail obligatoire pour les actions sensibles, mot de passe oublié, invitations d'équipe, limitation des tentatives, politique de mot de passe 12+ caractères.
+- **Sécurité renforcée** : double authentification TOTP (2FA) avec QR code et codes de secours, sessions serveur révocables avec expiration d'inactivité, sauvegardes chiffrées AES-256-GCM, journal d'audit exportable en CSV, supervision Sentry/webhook.
 - **Console superadmin** `/plateforme` : entreprises, abonnements, transactions, formules.
-- **Sécurité** : CSRF, rôles, mots de passe hachés, CSP stricte, requêtes SQL paramétrées, échappement Jinja2.
+- **Sécurité applicative** : CSRF, rôles, mots de passe hachés, CSP stricte, requêtes SQL paramétrées, échappement Jinja2, en-têtes HTTP stricts.
+- **Documents légaux** : modèles CGU, politique de confidentialité et DPA accessibles publiquement (à faire valider juridiquement).
 
-Application **Flask + SQLite**, sans CDN : CSS, JS, icônes et polices sont servis localement.
+Application **Flask + SQLite** (cible PostgreSQL documentée), sans CDN : CSS, JS, icônes et polices sont servis localement.
 
 ---
 
@@ -150,6 +152,16 @@ Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage.
 | `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCY` | Clés Paystack | vide, `XOF` |
 | `CINETPAY_API_KEY`, `CINETPAY_SITE_ID`, `CINETPAY_SECRET_KEY` | Clés CinetPay | vide |
 | `ALLOW_DEMO_SEED` | Autoriser `seed-demo` en production | `0` |
+| `ENCRYPTION_KEY` | Chiffrement des secrets 2FA au repos | dérivée de `SECRET_KEY` |
+| `SESSION_IDLE_MINUTES` | Expiration de session après inactivité (minutes, `0` = désactivé) | `120` |
+| `REQUIRE_SUPERADMIN_2FA` | 2FA obligatoire pour le superadmin | `1` en production, `0` sinon |
+| `REQUIRE_ADMIN_2FA` | 2FA obligatoire pour les admins d'entreprise | `0` |
+| `BACKUP_ENCRYPTION_KEY` | Clé AES-256-GCM des sauvegardes — **à conserver hors serveur** | dérivée de `ENCRYPTION_KEY`/`SECRET_KEY` |
+| `BACKUP_DIR`, `BACKUP_KEEP` | Dossier et nombre de sauvegardes conservées | `<base>/backups`, `14` |
+| `AUTO_BACKUP_HOURS`, `AUTO_BACKUP_ENABLED` | Sauvegarde automatique chiffrée (heures, `0` = désactivé) | `24`, `1` |
+| `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | Supervision des erreurs (données personnelles désactivées) | vide, `0` |
+| `ALERT_WEBHOOK_URL` | Webhook d'alerte (erreurs 500, échec de sauvegarde) | vide |
+| `STORAGE_BACKEND`, `S3_*` | Stockage des logos : `local` ou `s3` privé (`requirements-s3.txt`) | `local` |
 
 Générer une clé solide :
 
@@ -251,6 +263,11 @@ Sauvegardez toujours la base avant une migration.
 | `flask --app app init-db` | Crée les tables manquantes (idempotent, ne supprime aucune donnée). |
 | `flask --app app create-admin` | Crée un compte administrateur en interactif. |
 | `flask --app app seed-demo` | Insère des données de démonstration (si les tables sont vides). |
+| `flask --app app backup-create` | Crée immédiatement une sauvegarde chiffrée de la base. |
+| `flask --app app backup-auto` | Crée une sauvegarde si l'intervalle configuré est atteint (cron). |
+| `flask --app app backup-list` | Liste les sauvegardes disponibles. |
+| `flask --app app backup-verify <fichier>` | Déchiffre et contrôle l'intégrité d'une sauvegarde. |
+| `flask --app app backup-restore <fichier> --yes` | Restaure une sauvegarde après vérification (copie de sécurité `.before-restore`). |
 
 Sous Windows sans activation de l'environnement virtuel : `.\.venv\Scripts\python.exe -m flask --app app <commande>`.
 
@@ -263,12 +280,19 @@ FaktuPro-SaaS/
 ├── app.py                     # Point d'entrée développement
 ├── wsgi.py                    # Point d'entrée WSGI
 ├── requirements.txt
+├── requirements-postgres.txt # Dépendance optionnelle cible PostgreSQL
+├── requirements-s3.txt       # Dépendance optionnelle stockage S3 privé
 ├── .env.example
 ├── faktupro/
 │   ├── __init__.py            # Fabrique create_app, sécurité, contexte, filtres, CLI
 │   ├── db.py                  # SQLite, schéma SaaS, migration ancienne base
 │   ├── schema.sql             # Tables, index, contraintes multi-entreprises
-│   ├── auth.py                # Setup, inscription, vérification, login, reset, profil
+│   ├── schema_postgres.sql    # Schéma cible PostgreSQL 15+
+│   ├── auth.py                # Setup, inscription, vérification, login, 2FA, reset, profil
+│   ├── security.py            # TOTP, codes de secours, sessions serveur, chiffrement
+│   ├── backups.py             # Sauvegardes SQLite chiffrées AES-GCM, rétention, restauration
+│   ├── monitoring.py          # Alertes webhook (Sentry configuré dans __init__.py)
+│   ├── storage.py             # Logos : disque local ou bucket S3 privé
 │   ├── companies.py           # Entreprises, sélection, invitations
 │   ├── tenancy.py             # Memberships et entreprises actives
 │   ├── billing.py             # Formules, quotas, abonnements, transactions
@@ -276,19 +300,28 @@ FaktuPro-SaaS/
 │   ├── currency.py            # 39 devises, taux, conversion, montant en lettres
 │   ├── emails.py              # SMTP + journal email_outbox
 │   ├── tokens.py              # Jetons vérification / reset / invitations
-│   ├── main.py                # Landing, dashboard
+│   ├── main.py                # Landing, dashboard, pages légales, logo
 │   ├── clients.py             # CRUD clients
 │   ├── products.py            # CRUD produits
 │   ├── invoices.py            # Factures, paiements, impression
 │   ├── reports.py             # Rapports et exports CSV
-│   ├── admin.py               # Utilisateurs, journal, paramètres, devises
+│   ├── admin.py               # Utilisateurs, journal (+ export CSV), paramètres, devises
 │   ├── seed.py                # Données de démonstration
-│   ├── templates/             # Jinja2 (app, public, impression A4)
+│   ├── templates/             # Jinja2 (app, public, auth/security, legal, impression A4)
 │   └── static/                # CSS, JS, favicon
+├── tools/
+│   └── migrate_sqlite_to_postgres.py # Migration de données SQLite → PostgreSQL
+├── deploy/
+│   └── nginx.conf.example     # Reverse proxy Nginx derrière Cloudflare
+├── docs/securite/
+│   ├── production.md          # Guide sécurité, sauvegardes, PostgreSQL, S3, WAF
+│   ├── cloudflare-waf.md      # Configuration WAF / TLS / rate limiting Cloudflare
+│   └── pentest-checklist.md   # Cahier des charges du test d'intrusion externe
 ├── tests/
 │   ├── test_faktupro.py       # Suite historique (32 tests)
-│   └── test_saas.py           # Isolation, devises, abonnements, auth (11 tests)
-└── instance/                  # Base SQLite créée à l'exécution (ignorée par Git)
+│   ├── test_saas.py           # Isolation, devises, abonnements, auth (11 tests)
+│   └── test_security.py       # 2FA, sessions, sauvegardes, audit CSV, légales (12 tests)
+└── instance/                  # Base SQLite, logos et sauvegardes (ignorée par Git)
 ```
 
 ---
@@ -301,47 +334,57 @@ La suite utilise `unittest` et une base SQLite temporaire isolée.
 python -m unittest discover -s tests -v
 ```
 
-**43 tests** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Starter**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe** et **console plateforme**.
+**55 tests** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Starter**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe**, **console plateforme**, **politique de mot de passe**, **honeypot et limitation d'inscription**, **portes de vérification e-mail**, **2FA TOTP + anti-rejeu + codes de secours**, **timeout et révocation de sessions**, **export CSV du journal d'audit**, **sauvegarde chiffrée + rotation + restauration**, **stockage local des logos** et **pages légales / sonde `/sante`**.
+
+La CI GitHub Actions (`.github/workflows/tests.yml`) exécute `compileall`, `pip-audit -r requirements.txt` et la suite complète ; Dependabot surveille les dépendances pip, GitHub Actions et Docker.
 
 ---
 
 ## Sécurité
 
-- **Aucun secret dans le code** : tout passe par `.env` (non versionné).
-- **Mots de passe** hachés (scrypt, sel aléatoire), invalidation des sessions après changement (`session_epoch`).
+- **Aucun secret dans le code** : tout passe par `.env` (non versionné) ; `SECRET_KEY`, `ENCRYPTION_KEY` et `BACKUP_ENCRYPTION_KEY` distincts en production.
+- **Mots de passe** : hachage scrypt avec sel, politique de **12 caractères minimum**, lettre + chiffre, refus des mots de passe courants et répétitifs, invalidation des sessions après changement (`session_epoch`).
+- **Double authentification (2FA)** : TOTP RFC 6238 avec QR code (`segno`), anti-rejeu par pas de temps, 8 codes de secours hachés à usage unique, secrets chiffrés au repos (Fernet), obligation superadmin en production (`REQUIRE_SUPERADMIN_2FA`), option `REQUIRE_ADMIN_2FA` pour les admins.
+- **Vérification e-mail** : obligatoire avant création d'entreprise, acceptation d'invitation et changement de formule ; renvoi depuis `/profil/securite`.
+- **Sessions** : sessions serveur listables et révocables, expiration d'inactivité (`SESSION_IDLE_MINUTES=120`), déconnexion des autres sessions, rotation de `session_epoch`.
+- **Anti-abus** : limitation des tentatives de connexion (IP + compte) et 2FA, limitation des inscriptions (5/h/IP), honeypot `website`, taille des requêtes limitée à 2 Mo.
 - **CSRF** sur chaque `POST`, comparaison à temps constant.
 - **Isolation** : toutes les requêtes métier filtrent par `company_id` ; vérification du membership à chaque requête ; accès refusé (404/403) aux données d'une autre entreprise.
 - **Validation serveur** des entrées (longueurs, formats, e-mails, dates, montants, listes blanches) et requêtes SQL paramétrées.
-- **Échappement Jinja2** et neutralisation des formules CSV.
-- **En-têtes HTTP** : CSP stricte (`default-src 'self'`, aucun inline), `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS en production.
-- **Anti-abus** : limitation des tentatives de connexion et d'inscription, taille des requêtes limitée à 1 Mo.
-- **Journal d'activité** par entreprise.
+- **Échappement Jinja2** et neutralisation des formules CSV (exports et journal d'audit).
+- **En-têtes HTTP** : CSP stricte (`default-src 'self'`, aucun inline, `img-src 'self' data:` pour le QR code), `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `COOP`/`CORP`, HSTS en production, `Cache-Control: no-store`.
+- **Journal d'audit** par entreprise, filtrable, paginé et exportable en CSV (`/admin/journal/export.csv`, admin uniquement).
+- **Sauvegardes chiffrées** AES-256-GCM automatiques avec contrôle d'intégrité, rétention configurable et restauration vérifiée.
+- **Supervision** : sonde `/sante`, Sentry optionnel (`SENTRY_DSN`, sans données personnelles), alertes webhook (`ALERT_WEBHOOK_URL`).
+- **Documents légaux** : modèles CGU `/conditions-utilisation`, confidentialité `/confidentialite`, DPA `/dpa`.
+
+Guide complet : [`docs/securite/production.md`](docs/securite/production.md).
 
 ---
 
 ## Sauvegarde et déploiement
 
-Toutes les données tiennent dans un fichier SQLite (`instance/faktupro.sqlite` ou `DATABASE_PATH`).
-
-```powershell
-# Windows : sauvegarde à froid
-Copy-Item instance\faktupro.sqlite "sauvegarde-faktupro-$(Get-Date -Format yyyyMMdd-HHmm).sqlite"
-```
+Toutes les données tiennent dans un fichier SQLite (`instance/faktupro.sqlite` ou `DATABASE_PATH`). Les sauvegardes sont **chiffrées automatiquement** (AES-256-GCM, API `sqlite3.backup()`, compatible WAL) toutes les `AUTO_BACKUP_HOURS` heures dans `BACKUP_DIR`, avec `BACKUP_KEEP` sauvegardes conservées.
 
 ```bash
-# Linux / macOS
-cp instance/faktupro.sqlite "sauvegarde-faktupro-$(date +%Y%m%d-%H%M).sqlite"
+flask --app app backup-create
+flask --app app backup-list
+flask --app app backup-verify instance/backups/faktupro-XXXX.fpbackup
+flask --app app backup-restore instance/backups/faktupro-XXXX.fpbackup --yes
 ```
 
-> La base utilise le mode WAL (`-wal`, `-shm`). Pour une sauvegarde fiable, arrêtez le serveur ou utilisez `sqlite3 instance/faktupro.sqlite ".backup sauvegarde.sqlite"`.
+> **Conservez `BACKUP_ENCRYPTION_KEY` hors du serveur** (coffre-fort de secrets) : sans elle, les sauvegardes sont irrécupérables. Copiez aussi les sauvegardes hors site et testez la restauration trimestriellement.
 
 ### Déploiement recommandé
 
-- **Hébergement** : Render, Railway ou Fly.io avec un **disque persistant** monté pour `instance/` (sans disque persistant, la base SQLite est perdue à chaque redéploiement).
-- **HTTPS obligatoire** en production, `APP_ENV=production`, `SECRET_KEY` fort, `APP_URL` public.
-- **Sauvegardes** régulières du fichier SQLite (ou migration vers PostgreSQL pour des volumes plus élevés).
-- **Stockage des logos** : le dossier `instance/branding` doit être persistant. Le stockage S3 est une évolution recommandée pour un déploiement multi-instances.
-- **PostgreSQL** n'est pas encore branché dans cette version : le schéma et les requêtes sont spécifiques à SQLite. La migration est l'étape suivante pour la montée en charge.
+- **Hébergement** : Render, Railway ou Fly.io avec un **disque persistant** monté pour `instance/` (base, logos et sauvegardes).
+- **HTTPS obligatoire** en production, `APP_ENV=production`, `SECRET_KEY`/`ENCRYPTION_KEY`/`BACKUP_ENCRYPTION_KEY` forts, `APP_URL` public.
+- **Sauvegardes** : déclenchement applicatif + cron `backup-auto`, copie hors site chiffrée.
+- **Stockage des logos** : disque persistant par défaut ; `STORAGE_BACKEND=s3` avec bucket privé (Block Public Access, SSE, IAM minimal) pour un déploiement multi-instances (`requirements-s3.txt`).
+- **PostgreSQL (Lot 3)** : schéma cible `faktupro/schema_postgres.sql`, script `tools/migrate_sqlite_to_postgres.py` et procédure de bascule dans `docs/securite/production.md`. L'adaptateur d'exécution PostgreSQL reste à valider sur une instance de test ; le runtime actuel est SQLite.
+- **WAF / TLS** : configuration Cloudflare et Nginx fournie dans `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example` (validation externe requise avec le domaine).
+- **Test d'intrusion externe** : cahier des charges et checklist dans `docs/securite/pentest-checklist.md` — **à réaliser par un prestataire indépendant avant commercialisation**.
+- **Documents légaux** : compléter les modèles (`[raison sociale]`, contacts, juridiction, sous-traitants) et les faire valider par un juriste.
 
 ---
 

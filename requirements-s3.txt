@@ -1,0 +1,2 @@
+# Dépendances optionnelles pour le stockage S3 privé des logos
+boto3>=1.34,<2.0

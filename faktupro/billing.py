@@ -503,6 +503,9 @@ def choose_plan():
         return redirect(url_for("companies.onboarding"))
     if g.user.get("role") not in ("admin", "owner"):
         return ("Accès refusé", 403)
+    if not g.user.get("email_verified_at"):
+        flash("Vérifiez votre adresse e-mail pour changer de formule.", "warning")
+        return redirect(url_for("auth.security"))
     db = get_db()
     plan_code = (request.form.get("plan_code") or "").strip()
     billing_cycle = (request.form.get("billing_cycle") or "monthly").strip().lower()
