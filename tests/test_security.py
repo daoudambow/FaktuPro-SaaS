@@ -26,7 +26,7 @@ from faktupro.backups import (  # noqa: E402
     verify_backup,
 )
 from faktupro.security import totp_code, unseal_secret  # noqa: E402
-from faktupro.tokens import create_invitation  # noqa: E402
+from faktupro.tokens import create_auth_token, create_invitation  # noqa: E402
 from faktupro.utils import password_problem  # noqa: E402
 
 
@@ -455,6 +455,13 @@ class SecurityTestCase(unittest.TestCase):
 
         # Changement de mot de passe : la session courante reste, les autres sautent.
         self.login(client=other)
+        conn = self.db()
+        try:
+            user_id = conn.execute("SELECT id FROM users WHERE email = 'admin@faktupro.test'").fetchone()["id"]
+            create_auth_token(conn, user_id, "reset_password")
+            conn.commit()
+        finally:
+            conn.close()
         resp = self.post(
             "/profil/mot-de-passe",
             {
@@ -467,9 +474,32 @@ class SecurityTestCase(unittest.TestCase):
         self.assertIn("Mot de passe modifié", resp.get_data(as_text=True))
         self.assertEqual(other.get("/dashboard", follow_redirects=False).status_code, 302)
         self.assertEqual(self.get("/dashboard").status_code, 200)
+        remaining = self.query_one(
+            "SELECT COUNT(*) AS n FROM auth_tokens WHERE purpose = 'reset_password' AND used_at IS NULL"
+        )["n"]
+        self.assertEqual(remaining, 0)
         self.logout()
         self.login(password="NouveauAdmin2026")
         self.assertEqual(self.get("/dashboard").status_code, 200)
+
+    def test_email_outbox_masks_links_in_production(self):
+        from unittest import mock
+
+        self.setup_admin()
+        self.logout()
+        self.app.config["IS_PRODUCTION"] = True
+        try:
+            with mock.patch.dict(os.environ, {"SMTP_HOST": ""}):
+                resp = self.post("/mot-de-passe-oublie", {"email": "admin@faktupro.test"})
+            self.assertEqual(resp.status_code, 200)
+            outbox = self.query_one(
+                "SELECT body FROM email_outbox WHERE to_email = 'admin@faktupro.test' ORDER BY id DESC"
+            )
+            self.assertIsNotNone(outbox)
+            self.assertIn("[lien masqué]", outbox["body"])
+            self.assertNotIn("/reinitialiser/", outbox["body"])
+        finally:
+            self.app.config["IS_PRODUCTION"] = False
 
     # ------------------------------------------------------------------
     # Journal d'audit : export CSV

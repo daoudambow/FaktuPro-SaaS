@@ -29,7 +29,7 @@ from .security import (
     verify_totp_step,
 )
 from .tenancy import active_company_for_user, create_company_for_user
-from .tokens import consume_auth_token, create_auth_token, find_auth_token
+from .tokens import consume_auth_token, create_auth_token, find_auth_token, invalidate_auth_tokens
 from .utils import (
     clean_line,
     client_ip,
@@ -439,6 +439,7 @@ def reset_password(token: str):
                 "UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?",
                 (generate_password_hash(password), row["user_id"]),
             )
+            invalidate_auth_tokens(db, row["user_id"], "reset_password")
             revoke_all_sessions(db, row["user_id"])
             log_activity(db, "reinitialisation", "user", row["user_id"], "Mot de passe réinitialisé")
             db.commit()
@@ -498,6 +499,7 @@ def profile_password():
         "UPDATE users SET password_hash = ?, session_epoch = ? WHERE id = ?",
         (generate_password_hash(new), new_epoch, g.user["id"]),
     )
+    invalidate_auth_tokens(db, g.user["id"], "reset_password")
     revoke_all_sessions(db, g.user["id"], keep_session_id=session.get("session_id"))
     log_activity(db, "mot_de_passe", "profil", g.user["id"], "Changement du mot de passe")
     db.commit()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import smtplib
 from email.message import EmailMessage
 
@@ -24,15 +25,19 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
     if not to_email:
         return False
     db = get_db()
+    host = (os.environ.get("SMTP_HOST") or "").strip()
+    stored_body = body
+    if current_app.config.get("IS_PRODUCTION"):
+        # Ne jamais conserver les liens de vérification/réinitialisation en clair dans la base.
+        stored_body = re.sub(r"https?://\S+", "[lien masqué]", body)
     try:
         db.execute(
             "INSERT INTO email_outbox (to_email, subject, body) VALUES (?, ?, ?)",
-            (to_email, subject[:200], body),
+            (to_email, subject[:200], stored_body),
         )
         db.commit()
     except Exception:
         db.rollback()
-    host = (os.environ.get("SMTP_HOST") or "").strip()
     if not host:
         current_app.logger.info("E-mail non envoyé (SMTP non configuré) à %s : %s", to_email, subject)
         return False

@@ -487,13 +487,19 @@ class SaaSTestCase(unittest.TestCase):
         self.logout()
         resp = self.post("/mot-de-passe-oublie", {"email": "admin@faktupro.test"})
         self.assertEqual(resp.status_code, 200)
-        outbox = self.query_one(
+        resp = self.post("/mot-de-passe-oublie", {"email": "admin@faktupro.test"})
+        self.assertEqual(resp.status_code, 200)
+        outbox_rows = self.query_all(
             "SELECT * FROM email_outbox WHERE to_email = 'admin@faktupro.test' ORDER BY id DESC"
         )
-        self.assertIsNotNone(outbox)
-        match = re.search(r"/reinitialiser/([A-Za-z0-9_\-]+)", outbox["body"])
+        self.assertGreaterEqual(len(outbox_rows), 2)
+        match = re.search(r"/reinitialiser/([A-Za-z0-9_\-]+)", outbox_rows[0]["body"])
         self.assertIsNotNone(match)
         token = match.group(1)
+        old_match = re.search(r"/reinitialiser/([A-Za-z0-9_\-]+)", outbox_rows[1]["body"])
+        self.assertIsNotNone(old_match)
+        old_token = old_match.group(1)
+        self.assertNotEqual(token, old_token)
         self.assertEqual(self.get(f"/reinitialiser/{token}").status_code, 200)
         resp = self.post(
             f"/reinitialiser/{token}",
@@ -501,6 +507,13 @@ class SaaSTestCase(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertIn("a été réinitialisé", resp.get_data(as_text=True))
+        # Tous les autres jetons de réinitialisation sont invalidés.
+        stale = self.get(f"/reinitialiser/{old_token}", follow_redirects=True)
+        self.assertIn("invalide ou expiré", stale.get_data(as_text=True))
+        remaining = self.query_one(
+            "SELECT COUNT(*) AS n FROM auth_tokens WHERE purpose = 'reset_password' AND used_at IS NULL"
+        )["n"]
+        self.assertEqual(remaining, 0)
         self.login("admin@faktupro.test", "NouveauPass123")
         self.assertEqual(self.get("/dashboard").status_code, 200)
 

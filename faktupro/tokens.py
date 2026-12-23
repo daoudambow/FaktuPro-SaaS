@@ -52,6 +52,14 @@ def consume_auth_token(db, raw: str, purpose: str):
     return row
 
 
+def invalidate_auth_tokens(db, user_id: int, purpose: str) -> None:
+    """Invalide tous les jetons encore valides d'un utilisateur pour un usage donné."""
+    db.execute(
+        "UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND purpose = ? AND used_at IS NULL",
+        (user_id, purpose),
+    )
+
+
 def create_invitation(db, company_id: int, email: str, role: str, invited_by: int, hours: int = 72) -> str:
     raw = secrets.token_urlsafe(32)
     expires = _utc_now() + timedelta(hours=hours)
