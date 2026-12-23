@@ -213,7 +213,7 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
    SECRET_KEY=<généré par Render>
    ENCRYPTION_KEY=<généré par Render>
    BACKUP_ENCRYPTION_KEY=<généré par Render>
-   PROXY_COUNT=1
+   PROXY_COUNT=3
    SESSION_IDLE_MINUTES=120
    REQUIRE_SUPERADMIN_2FA=1
    REQUIRE_ADMIN_2FA=0
@@ -245,18 +245,28 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
    - Type : **CNAME**
    - Name : **`faktupro`**
    - Target : **`faktupro.onrender.com`**
-   - Proxy status : **DNS only** (nuage **gris**)
+   - Proxy status : **Proxied** (nuage **orange**) pour la configuration retenue
+     (WAF et rate limiting Cloudflare). Alternative sans proxy : **DNS only** (nuage gris).
    - TTL : Auto
-3. Attendre que Render vérifie le CNAME et émette le certificat TLS (quelques minutes).
-4. Vérifier :
+3. Dans Cloudflare → **SSL/TLS → Overview**, choisir **Full (strict)** (Cloudflare
+   chiffre vers Render, qui fournit son certificat TLS pour le domaine personnalisé).
+4. Attendre que Render vérifie le CNAME et émette le certificat TLS (quelques minutes).
+5. Vérifier :
    ```powershell
    Resolve-DnsName faktupro.watextelecom.com -Type CNAME
    Invoke-RestMethod https://faktupro.watextelecom.com/sante
    ```
-5. Pourquoi **DNS only** (nuage gris) :
-   - Render fournit déjà HTTPS (Let's Encrypt) et un proxy unique : `PROXY_COUNT=1` donne l'IP réelle du client pour la limitation anti-abus.
-   - Si tu actives plus tard le proxy Cloudflare (nuage orange), passe `PROXY_COUNT=2`, configure TLS **Full (strict)**, HSTS, WAF et rate limiting Cloudflare (voir `docs/securite/cloudflare-waf.md`), et vérifie que `/abonnement/webhook/*` n'est jamais bloqué par un challenge.
-6. Les TXT SPF/DKIM/DMARC/Brevo de l'étape 2 restent dans la même zone Cloudflare.
+6. Pourquoi **`PROXY_COUNT=3`** avec le nuage orange :
+   - chaîne réelle : client → **Cloudflare** → **proxy Render** → routeur interne → application ;
+     `ProxyFix` doit retirer 3 sauts pour retrouver l'IP cliente.
+   - valeurs constatées : `1` → IP interne Render (`10.x`), `2` → IP edge Cloudflare
+     (`104.23.x` / `172.70.x`), **`3` → IP réelle du client** (validée dans
+     `login_attempts` et `activity_log`). Ne pas laisser `2`.
+   - en **DNS only** (nuage gris, Render seul), utiliser `PROXY_COUNT=1`.
+   - vérification rapide : provoquer une tentative de connexion échouée puis contrôler
+     `SELECT scope_key FROM login_attempts WHERE scope_key LIKE 'login-ip:%'` (doit
+     contenir l'IP publique du poste, pas `10.x`, `104.23.x` ni `172.70.x`).
+7. Les TXT SPF/DKIM/DMARC/Brevo de l'étape 2 restent dans la même zone Cloudflare.
 
 ---
 
@@ -358,8 +368,8 @@ ne sont pas dans la base : conserve-les dans le coffre-fort.
   scale-to-zero après 5 min réduit les CU-h.
 - **Brevo Free** : 300 e-mails/jour. Les e-mails de vérification/reset/invitation sont
   rares ; surveille les logs Brevo.
-- **Cloudflare** : DNS gratuit ; le CNAME reste en DNS only. Active WAF/rate limiting
-  seulement si tu passes en proxy orange (avec `PROXY_COUNT=2`).
+- **Cloudflare** : DNS gratuit ; le CNAME est en proxy orange (WAF/rate limiting) avec
+  `PROXY_COUNT=3`. Si tu repasses en DNS only (nuage gris), remets `PROXY_COUNT=1`.
 
 ---
 
@@ -453,7 +463,8 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
 | `SECRET_KEY est obligatoire` | Renseigner `SECRET_KEY` dans Render (ou laisser `generateValue: true`). |
 | E-mails non envoyés | Vérifier Brevo : domaine authentifié, `SMTP_USER`/`SMTP_PASSWORD`, port **2525**, `SMTP_STARTTLS=1`, `SMTP_SSL=0` ; consulter **Transactional → Logs** et les logs Render. |
 | E-mails en spam | Vérifier SPF unique, DKIM et DMARC dans Cloudflare ; tester avec `test-email`. |
-| Domaine Render en attente | Vérifier le CNAME `faktupro` → `faktupro.onrender.com` en **DNS only** (gris). |
+| Domaine Render en attente | Vérifier le CNAME `faktupro` → `faktupro.onrender.com` (proxy Cloudflare orange activé, ou DNS only) et le mode TLS **Full (strict)**. |
+| IP enregistrée = `10.x` / `104.23.x` / `172.70.x` | `PROXY_COUNT` incorrect : mettre `3` avec Cloudflare proxy orange + Render, `1` en DNS only. |
 | Premier chargement lent | Render Free en veille : cold start normal (30–60 s). |
 | 2FA perdue | Utiliser un code de secours ; sinon base : réinitialiser via `create-admin` (avec précaution). |
 | Tests PostgreSQL | Toujours sur une branche/base Neon de test (`FAKTUPRO_TEST_DATABASE_URL`), jamais la production. |

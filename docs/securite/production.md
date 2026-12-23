@@ -144,12 +144,14 @@ permanente n'est exposée.
 ## 6. TLS, DNS et Cloudflare
 
 Voir `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example`.
-Sur la stack gratuite retenue (Render Free + Cloudflare DNS), le CNAME
-`faktupro` → `faktupro.onrender.com` est en **DNS only** (nuage gris) : Render
-fournit le certificat TLS et l'application applique elle-même sa limitation par IP
-(`PROXY_COUNT=1`, un seul proxy : Render). Si le proxy Cloudflare (nuage orange)
-est activé ultérieurement, passer `PROXY_COUNT=2` et activer WAF + rate limiting
-Cloudflare. Points clés : TLS Full (strict), HSTS, WAF managé OWASP, rate limiting,
+Sur la stack gratuite retenue (Render Free + Neon + Cloudflare), le CNAME
+`faktupro` → `faktupro.onrender.com` est en **proxy activé** (nuage orange) avec
+TLS **Full (strict)** : Cloudflare fournit le certificat edge et protège l'origine
+(WAF, rate limiting, DDoS), Render fournit le certificat d'origine. L'application
+retrouve l'IP réelle du client avec `PROXY_COUNT=3` (client → Cloudflare → proxy
+Render → routeur interne → application) ; `2` renvoie l'IP edge Cloudflare et `1`
+une IP interne Render. En **DNS only** (nuage gris, Render seul), utiliser
+`PROXY_COUNT=1`. Points clés : TLS Full (strict), HSTS, WAF managé OWASP, rate limiting,
 supervision de `/sante` et des webhooks de paiement.
 
 ## 7. Supervision et alertes
@@ -180,7 +182,7 @@ dans `faktupro/templates/legal/` avant mise en production.
 
 - [ ] `APP_ENV=production`, `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` définis.
 - [ ] `DATABASE_URL` PostgreSQL (Neon) avec `sslmode=require` ; `STORAGE_BACKEND=db` si pas de disque persistant.
-- [ ] HTTPS + HSTS (Render ou Cloudflare/Nginx), `PROXY_COUNT` adapté (1 = Render seul, 2 = Cloudflare + Render).
+- [ ] HTTPS + HSTS (Render ou Cloudflare/Nginx), `PROXY_COUNT` adapté (`0` en dev, `1` pour Render seul / DNS only, `3` pour Cloudflare proxy orange + Render).
 - [ ] `SMTP_*` configurés et testés (Brevo `smtp-relay.brevo.com:2525`, STARTTLS=1, SSL=0 sur Render Free).
 - [ ] `REQUIRE_SUPERADMIN_2FA=1` ; `REQUIRE_ADMIN_2FA=1` après période d'accompagnement.
 - [ ] Sauvegardes : snapshots/restauration Neon + dump chiffré hors site (`backup-create`) + restauration testée.

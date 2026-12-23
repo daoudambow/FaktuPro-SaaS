@@ -144,7 +144,7 @@ Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage.
 | `DATABASE_PATH` | Chemin du fichier SQLite (si `DATABASE_URL` est vide) | `instance/faktupro.sqlite` |
 | `DATABASE_URL` | DSN PostgreSQL (`postgresql://...?sslmode=require`). Si renseignée, PostgreSQL remplace SQLite. | vide |
 | `FAKTUPRO_TEST_DATABASE_URL` | Base PostgreSQL **de test** (branche Neon dédiée) pour `tools/run_postgres_tests.py` | vide |
-| `PROXY_COUNT` | Nombre de proxys de confiance devant l'application | `0` (dev) / `1` (prod) |
+| `PROXY_COUNT` | Nombre de proxys de confiance devant l'application | `0` (dev) / `1` (Render seul ou DNS only) / `3` (Cloudflare proxy orange + Render) |
 | `HOST`, `PORT`, `FLASK_DEBUG` | Serveur de développement | `127.0.0.1`, `5000`, `0` |
 | `MAIL_FROM` | Expéditeur des e-mails | `no-reply@faktupro.africa` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Serveur SMTP | vide |
@@ -391,12 +391,12 @@ flask --app app backup-restore instance/backups/faktupro-XXXX.fpbackup --yes
 
 - **Hébergement** : **Render Free** (service web Python, sans disque persistant) + **Neon Free** (PostgreSQL managé, `DATABASE_URL` avec `sslmode=require`, endpoint pooler).
 - **E-mails** : **Brevo Free** (300 e-mails/jour), `SMTP_HOST=smtp-relay.brevo.com`, **`SMTP_PORT=2525`** avec `SMTP_STARTTLS=1`, `SMTP_SSL=0` (les ports 25, 465 et 587 sont bloqués sur Render Free). Domaine `watextelecom.com` authentifié dans Brevo (SPF unique fusionné avec `include:spf.brevo.com`, DKIM, DMARC).
-- **HTTPS / DNS** : **Cloudflare** gère le DNS ; CNAME `faktupro` → `faktupro.onrender.com` en **DNS only** (nuage gris) pour préserver la limitation par IP, certificat TLS fourni par Render. `PROXY_COUNT=1`.
+- **HTTPS / DNS** : **Cloudflare** gère le DNS ; CNAME `faktupro` → `faktupro.onrender.com` en **proxy activé** (nuage orange), TLS Cloudflare **Full (strict)**. `PROXY_COUNT=3` (client → Cloudflare → proxy Render → application) pour que la limitation anti-abus et les journaux utilisent l'IP réelle du client. En **DNS only** (nuage gris), passer `PROXY_COUNT=1`.
 - **Configuration** : `APP_ENV=production`, `SECRET_KEY`/`ENCRYPTION_KEY`/`BACKUP_ENCRYPTION_KEY` forts et sauvegardés dans un coffre-fort, `APP_URL=https://faktupro.watextelecom.com`, `STORAGE_BACKEND=db` (logos dans PostgreSQL), `AUTO_BACKUP_ENABLED=0` (disque Render Free éphémère), sauvegardes via snapshots/restauration Neon + `backup-create` local hors site.
 - **Sauvegardes** : snapshots/restauration ponctuelle Neon Free + dump logique chiffré `flask --app app backup-create` depuis un poste local pointant vers Neon (avec la même `BACKUP_ENCRYPTION_KEY`), copié hors site.
 - **Stockage des logos** : `STORAGE_BACKEND=db` sur Render Free ; `local` si disque persistant ; `s3` avec bucket privé (Block Public Access, SSE, IAM minimal) pour un déploiement multi-instances (`requirements-s3.txt`).
 - **PostgreSQL** : double moteur dans `faktupro/db.py` (`psycopg`), schéma `faktupro/schema_postgres.sql`, migration `tools/migrate_sqlite_to_postgres.py`, tests `tests/test_postgres.py`.
-- **WAF / TLS** : configuration Cloudflare et Nginx fournie dans `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example` (si le proxy Cloudflare orange est activé, passer `PROXY_COUNT=2`).
+- **WAF / TLS** : configuration Cloudflare et Nginx fournie dans `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example` (déploiement actuel : proxy Cloudflare orange + Render, `PROXY_COUNT=3` ; Nginx + Cloudflare : `PROXY_COUNT=1`).
 - **Test d'intrusion externe** : cahier des charges et checklist dans `docs/securite/pentest-checklist.md` — **à réaliser par un prestataire indépendant avant commercialisation**.
 - **Documents légaux** : compléter les modèles (`[raison sociale]`, contacts, juridiction, sous-traitants) et les faire valider par un juriste.
 

@@ -19,7 +19,7 @@ un domaine et un compte Cloudflare (étape externe).
 ## 2. Application FaktuPro derrière le proxy
 
 - `APP_ENV=production`
-- `PROXY_COUNT=1` (Cloudflare + Nginx réécrivent `X-Forwarded-For` avec l'IP réelle)
+- `PROXY_COUNT=1` avec Cloudflare + Nginx (Nginx réécrit `X-Forwarded-For` avec l'IP réelle) ; `PROXY_COUNT=3` avec Cloudflare proxy orange + Render (chaîne Cloudflare → proxy Render → routeur interne)
 - `APP_URL=https://faktupro.africa`
 - `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` : valeurs aléatoires
   longues, stockées dans le gestionnaire de secrets de l'hébergeur, jamais dans Git.

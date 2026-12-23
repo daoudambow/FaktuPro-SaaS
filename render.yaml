@@ -22,7 +22,9 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: PROXY_COUNT
-        value: "1"
+        # Cloudflare (proxy orange) -> proxy Render -> routeur interne = 3 sauts.
+        # DNS only (nuage gris) : remettre 1. Ne pas laisser 2 (IP edge Cloudflare).
+        value: "3"
       - key: SESSION_IDLE_MINUTES
         value: "120"
       - key: REQUIRE_SUPERADMIN_2FA
