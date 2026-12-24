@@ -15,7 +15,7 @@
 <div class="app-shell">
   <aside class="sidebar" id="app-sidebar" aria-label="Navigation principale">
     <div class="sidebar-brand">
-      <a href="{{ url_for('main.dashboard') if g.company else url_for('companies.index') }}" class="brand">
+      <a href="{{ url_for('main.dashboard') if g.company else (url_for('platform.index') if g.user.is_superadmin else url_for('companies.index')) }}" class="brand">
         <span class="brand-mark">{{ icon('wallet', 20) }}</span>
         <span class="brand-text">Faktu<span>Pro</span></span>
       </a>
@@ -100,10 +100,12 @@
       </a>
       {% endif %}
       {% else %}
+      {% if not g.user.is_superadmin %}
       <p class="nav-label">Espace</p>
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('companies.') }}" href="{{ url_for('companies.index') }}">
         {{ icon('building') }}<span>Mes entreprises</span>
       </a>
+      {% endif %}
       {% endif %}
 
       {% if g.user.is_superadmin %}

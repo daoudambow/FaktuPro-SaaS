@@ -25,7 +25,7 @@ URL cible : **`https://faktupro.watextelecom.com`** (sous-domaine de `watextelec
 3. Pousser le dépôt sur GitHub privé (`.env` exclu).
 4. Déployer sur Render Free via le Blueprint `render.yaml` (Neon + Brevo 2525 + logos en base).
 5. Ajouter le domaine personnalisé Render et le CNAME Cloudflare (DNS only).
-6. Ouvrir `/setup` immédiatement, créer le superadmin et activer la 2FA.
+6. Ouvrir `/setup` immédiatement, créer le compte admin d'entreprise, puis créer le superadmin plateforme dédié via `create-platform-admin` et activer sa 2FA.
 7. Tester de bout en bout (e-mail Brevo, facture, logo, sauvegarde).
 8. Mettre en place les sauvegardes hors site (Neon + `backup-create` local).
 9. Plus tard : paiements réels, validation juridique, supervision, test d'intrusion.
@@ -51,7 +51,7 @@ URL cible : **`https://faktupro.watextelecom.com`** (sous-domaine de `watextelec
 - GitHub : dépôt privé et `git push`.
 - Render : création du Blueprint et saisie des variables `sync: false`.
 - Cloudflare : CNAME `faktupro` en DNS only.
-- Création du superadmin via `/setup` et activation 2FA.
+- Création du compte admin d'entreprise via `/setup`, puis du superadmin plateforme dédié via `create-platform-admin` et activation 2FA.
 
 ### 1.3 Vérifier le `.env` local (sans afficher les valeurs)
 
@@ -270,22 +270,32 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 
 ---
 
-## 7. Première connexion, superadmin et 2FA
+## 7. Première connexion, comptes admin et 2FA
 
 1. Ouvrir **immédiatement** `https://faktupro.watextelecom.com/setup` (tant qu'aucun
    utilisateur n'existe ; ensuite `/setup` redirige vers `/login`).
-2. Créer le compte superadmin : nom, e-mail réel, mot de passe **12+ caractères** avec
-   lettre et chiffre (pas courant), entreprise et devise de base.
-   Le compte est marqué vérifié et reçoit un essai Professional de 14 jours.
-3. `REQUIRE_SUPERADMIN_2FA=1` force la redirection vers **Sécurité du compte**
-   (`/profil/securite`) : activer la 2FA → scanner le QR code → confirmer avec un code
-   à 6 chiffres.
-4. **Télécharger/imprimer les 8 codes de secours** et les ranger hors ligne.
-5. Se déconnecter, se reconnecter et vérifier que la 2FA est demandée.
+2. Créer le compte administrateur d'entreprise : nom, e-mail réel, mot de passe
+   **12+ caractères** avec lettre et chiffre (pas courant), entreprise et devise de base.
+   Le compte est marqué vérifié, reçoit un essai Professional de 14 jours et **n'a aucun
+   accès à `/plateforme`**.
+3. Créer séparément le **superadmin plateforme** dédié, sans entreprise cliente, avec une
+   autre adresse e-mail (depuis le poste local, utilise le `DATABASE_URL` du `.env`) :
 
-> Alternative en ligne de commande depuis le poste local (utilise le `DATABASE_URL` du
-> `.env`) : `.\.venv\Scripts\python.exe -m flask --app app create-admin`.
-> Préférer `/setup` juste après le déploiement : il crée aussi l'entreprise et l'essai.
+   ```powershell
+   .\.venv\Scripts\python.exe -m flask --app app create-platform-admin
+   ```
+
+4. Se connecter avec le compte plateforme. `REQUIRE_SUPERADMIN_2FA=1` force la redirection
+   vers **Sécurité du compte** (`/profil/securite`) : activer la 2FA → scanner le QR code
+   → confirmer avec un code à 6 chiffres.
+5. **Télécharger/imprimer les 8 codes de secours** et les ranger hors ligne.
+6. Se déconnecter, se reconnecter et vérifier que la 2FA est demandée.
+
+> La console `/plateforme` ne montre que les données d'abonnement agrégées (entreprises,
+> formules, compteurs, transactions) : aucun e-mail, membre ou journal d'activité client.
+> Pour une installation existante, vérifier après sauvegarde qu'aucun admin d'entreprise ne
+> porte `is_superadmin = 1` (`SELECT id, email, is_superadmin FROM users;`) et le retirer le
+> cas échéant ; le superadmin plateforme doit rester un compte dédié distinct.
 
 ---
 
@@ -293,7 +303,7 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 
 - [ ] `GET https://faktupro.watextelecom.com/sante` → `{"status":"ok","database":"ok"}`.
 - [ ] Certificat HTTPS valide, redirection HTTP → HTTPS, en-têtes de sécurité présents.
-- [ ] `/setup` utilisé, superadmin créé, 2FA activée, codes de secours hors ligne.
+- [ ] `/setup` utilisé, admin d'entreprise sans accès `/plateforme` ; superadmin plateforme dédié créé via `create-platform-admin` avec 2FA activée et codes de secours hors ligne.
 - [ ] Inscription d'un compte de test → e-mail de vérification **reçu via Brevo**
       (expéditeur `contact@watextelecom.com`), lien fonctionnel.
 - [ ] Mot de passe oublié → e-mail reçu, réinitialisation OK, anciennes sessions coupées.
@@ -466,6 +476,6 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
 | Domaine Render en attente | Vérifier le CNAME `faktupro` → `faktupro.onrender.com` (proxy Cloudflare orange activé, ou DNS only) et le mode TLS **Full (strict)**. |
 | IP enregistrée = `10.x` / `104.23.x` / `172.70.x` | `PROXY_COUNT` incorrect : mettre `3` avec Cloudflare proxy orange + Render, `1` en DNS only. |
 | Premier chargement lent | Render Free en veille : cold start normal (30–60 s). |
-| 2FA perdue | Utiliser un code de secours ; sinon base : réinitialiser via `create-admin` (avec précaution). |
+| 2FA perdue | Utiliser un code de secours ; sinon reprendre la main en base après sauvegarde, ou recréer un compte plateforme dédié avec `create-platform-admin`. |
 | Tests PostgreSQL | Toujours sur une branche/base Neon de test (`FAKTUPRO_TEST_DATABASE_URL`), jamais la production. |
 | Restauration | Tester sur une branche Neon de test avant toute restauration production. |

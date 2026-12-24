@@ -68,7 +68,14 @@ def _pg_dump_payload(dsn: str) -> bytes:
         # Toutes les tables sont lues sur le même instantané.
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         with conn.cursor() as cur:
+            cur.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+            )
+            existing_tables = {row[0] for row in cur.fetchall()}
             for table in PG_TABLES:
+                # Permet une sauvegarde avant migration (tables récentes absentes).
+                if table not in existing_tables:
+                    continue
                 cur.execute(f'SELECT * FROM "{table}"')
                 columns = [desc.name for desc in cur.description]
                 rows = [[_json_safe(v) for v in row] for row in cur.fetchall()]

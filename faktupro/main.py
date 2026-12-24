@@ -33,7 +33,11 @@ def _last_six_months() -> list[tuple[int, int]]:
 @bp.get("/")
 def index():
     if g.get("user"):
-        return redirect(url_for("main.dashboard"))
+        if g.get("company"):
+            return redirect(url_for("main.dashboard"))
+        if g.user.get("is_superadmin"):
+            return redirect(url_for("platform.index"))
+        return redirect(url_for("companies.onboarding"))
     db = get_db()
     try:
         plans = list_plans(db)

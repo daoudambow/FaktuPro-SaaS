@@ -565,10 +565,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     @click.option("--name", prompt="Nom complet")
     @click.option("--email", prompt="Email")
     @click.option("--password", prompt="Mot de passe", hide_input=True, confirmation_prompt=True)
-    @click.option("--company", default="Mon Entreprise", help="Entreprise à créer si le compte n'en a pas.")
-    @click.option("--superadmin/--no-superadmin", default=True, help="Droits plateforme.")
-    def cli_create_admin(name, email, password, company, superadmin):
-        """Crée (ou réactive) un compte administrateur et son entreprise."""
+    @click.option("--company", default="Mon Entreprise", help="Nom de l'entreprise à créer.")
+    def cli_create_admin(name, email, password, company):
+        """Crée un compte administrateur d'entreprise et son entreprise (sans droit plateforme)."""
         from werkzeug.security import generate_password_hash
 
         from .tenancy import create_company_for_user
@@ -584,26 +583,51 @@ def create_app(test_config: dict | None = None) -> Flask:
         db = db_module.get_db()
         existing = db.execute("SELECT id FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
         if existing:
-            db.execute(
-                "UPDATE users SET name = ?, password_hash = ?, role = 'admin', is_active = 1, "
-                "is_superadmin = ?, session_epoch = session_epoch + 1 WHERE id = ?",
-                (name, generate_password_hash(password), 1 if superadmin else 0, existing["id"]),
+            # Ne jamais réécrire le mot de passe ou l'identité d'un compte existant.
+            raise click.ClickException(
+                "Un compte existe déjà pour cet e-mail. Utilisez la réinitialisation de mot de passe "
+                "ou créez un compte distinct."
             )
-            user_id = existing["id"]
-            message = f"Administrateur mis à jour : {email}"
-        else:
-            cur = db.execute(
-                "INSERT INTO users (name, email, password_hash, role, is_active, is_superadmin) "
-                "VALUES (?, ?, ?, 'admin', 1, ?)",
-                (name, email, generate_password_hash(password), 1 if superadmin else 0),
-            )
-            user_id = cur.lastrowid
-            message = f"Administrateur créé : {email}"
-        has_membership = db.execute("SELECT 1 FROM memberships WHERE user_id = ?", (user_id,)).fetchone()
-        if not has_membership:
-            create_company_for_user(db, user_id, clean_line(company, 120) or "Mon Entreprise")
+        cur = db.execute(
+            "INSERT INTO users (name, email, password_hash, role, is_active, is_superadmin) "
+            "VALUES (?, ?, ?, 'admin', 1, 0)",
+            (name, email, generate_password_hash(password)),
+        )
+        user_id = cur.lastrowid
+        create_company_for_user(db, user_id, clean_line(company, 120) or "Mon Entreprise")
         db.commit()
-        click.echo(message)
+        click.echo(f"Administrateur d'entreprise créé : {email}")
+
+    @app.cli.command("create-platform-admin")
+    @click.option("--name", prompt="Nom complet")
+    @click.option("--email", prompt="Email")
+    @click.option("--password", prompt="Mot de passe", hide_input=True, confirmation_prompt=True)
+    def cli_create_platform_admin(name, email, password):
+        """Crée un compte superadmin plateforme dédié, sans entreprise cliente."""
+        from werkzeug.security import generate_password_hash
+
+        from .utils import clean_line, is_valid_email, password_problem
+
+        name = clean_line(name, 120)
+        email = clean_line(email, 160).lower()
+        if not name or not is_valid_email(email):
+            raise click.ClickException("Nom ou email invalide.")
+        problem = password_problem(password)
+        if problem:
+            raise click.ClickException(problem)
+        db = db_module.get_db()
+        existing = db.execute("SELECT id FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+        if existing:
+            raise click.ClickException(
+                "Un compte existe déjà pour cet e-mail. Le superadmin plateforme doit être un compte dédié distinct."
+            )
+        cur = db.execute(
+            "INSERT INTO users (name, email, password_hash, role, is_active, is_superadmin, email_verified_at) "
+            "VALUES (?, ?, ?, 'admin', 1, 1, datetime('now'))",
+            (name, email, generate_password_hash(password)),
+        )
+        db.commit()
+        click.echo(f"Superadmin plateforme créé (sans entreprise) : {email} (id {cur.lastrowid})")
 
     @app.cli.command("test-email")
     @click.argument("to")

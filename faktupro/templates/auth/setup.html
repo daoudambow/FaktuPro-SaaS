@@ -17,7 +17,7 @@
         <p>Créez votre compte administrateur. Vous pourrez ensuite renseigner les informations de votre entreprise, ajouter vos clients et commencer à facturer.</p>
       </div>
       <ol class="auth-steps">
-        <li><span>1</span><div><strong>Compte administrateur</strong><small>Accès complet à l'application</small></div></li>
+        <li><span>1</span><div><strong>Compte administrateur</strong><small>Accès complet à votre entreprise</small></div></li>
         <li><span>2</span><div><strong>Informations entreprise</strong><small>Coordonnées, NINEA, RCCM, banque…</small></div></li>
         <li><span>3</span><div><strong>Première facture</strong><small>Clients, catalogue et facturation</small></div></li>
       </ol>
@@ -28,7 +28,7 @@
     <div class="auth-card auth-card-wide">
       <span class="eyebrow">Configuration initiale</span>
       <h1>Créer le compte administrateur</h1>
-      <p class="muted">Ce compte disposera de tous les droits. Vous pourrez créer d'autres utilisateurs ensuite.</p>
+      <p class="muted">Ce compte administrera uniquement votre entreprise. Les droits plateforme sont réservés à un compte dédié distinct.</p>
 
       <form method="post" action="{{ url_for('auth.setup') }}" class="form-stack" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

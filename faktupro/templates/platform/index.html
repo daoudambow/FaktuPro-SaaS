@@ -58,7 +58,6 @@
       <thead>
         <tr>
           <th>Entreprise</th>
-          <th>Propriétaire</th>
           <th>Formule</th>
           <th>Abonnement</th>
           <th class="num">Utilisateurs</th>
@@ -74,10 +73,6 @@
           <td>
             <a class="link strong" href="{{ url_for('platform.company_detail', company_id=co.id) }}">{{ co.name }}</a>
             <div class="muted small">{{ co.base_currency }}{% if not co.is_active %} · <span class="text-danger">désactivée</span>{% endif %}</div>
-          </td>
-          <td>
-            <div>{{ co.owner_name or '—' }}</div>
-            {% if co.owner_email %}<div class="muted small">{{ co.owner_email }}</div>{% endif %}
           </td>
           <td>{{ co.plan_name or '—' }}</td>
           <td>

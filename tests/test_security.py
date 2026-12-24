@@ -123,11 +123,25 @@ class SecurityTestCase(unittest.TestCase):
     def logout(self, client=None):
         return self.post("/logout", client=client)
 
-    def enable_2fa(self, password="AdminPass123"):
+    def create_platform_admin(self, email="plateforme@faktupro.test", password="PlateformePass123"):
+        runner = self.app.test_cli_runner()
+        result = runner.invoke(
+            args=[
+                "create-platform-admin",
+                "--name", "Equipe Plateforme",
+                "--email", email,
+                "--password", password,
+            ]
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        return email, password
+
+    def enable_2fa(self, password="AdminPass123", email="admin@faktupro.test"):
         resp = self.post("/profil/securite/2fa/activer")
         self.assertEqual(resp.status_code, 200)
         pending = self.query_one(
-            "SELECT secret FROM totp_pending WHERE user_id = (SELECT id FROM users WHERE email = 'admin@faktupro.test')"
+            "SELECT secret FROM totp_pending WHERE user_id = (SELECT id FROM users WHERE email = ?)",
+            (email,),
         )
         self.assertIsNotNone(pending)
         with self.app.app_context():
@@ -386,7 +400,10 @@ class SecurityTestCase(unittest.TestCase):
     def test_superadmin_2fa_required_redirects_until_enabled(self):
         self.app.config["REQUIRE_SUPERADMIN_2FA"] = True
         self.setup_admin()
-        resp = self.get("/dashboard", follow_redirects=False)
+        self.logout()
+        email, password = self.create_platform_admin()
+        self.login(email, password)
+        resp = self.get("/plateforme", follow_redirects=False)
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/profil/securite", resp.headers["Location"])
 
@@ -394,19 +411,22 @@ class SecurityTestCase(unittest.TestCase):
         self.assertEqual(security.status_code, 200)
         self.assertIn("obligatoire", security.get_data(as_text=True))
 
-        secret, codes = self.enable_2fa()
+        secret, codes = self.enable_2fa(password, email)
         self.assertEqual(len(codes), 8)
-        resp = self.get("/dashboard")
+        resp = self.get("/plateforme")
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("Tableau de bord", resp.get_data(as_text=True))
+        self.assertIn("Console superadmin", resp.get_data(as_text=True))
+        self.assertEqual(self.get("/profil").status_code, 200)
 
         # La désactivation est refusée pour un superadmin.
         resp = self.post(
             "/profil/securite/2fa/desactiver",
-            {"password": "AdminPass123", "code": codes[0]},
+            {"password": password, "code": codes[0]},
         )
         self.assertIn("obligatoire pour le compte superadmin", resp.get_data(as_text=True))
-        self.assertEqual(self.query_one("SELECT totp_enabled FROM users WHERE email = 'admin@faktupro.test'")["totp_enabled"], 1)
+        self.assertEqual(
+            self.query_one("SELECT totp_enabled FROM users WHERE email = ?", (email,))["totp_enabled"], 1
+        )
 
     # ------------------------------------------------------------------
     # Sessions : timeout d'inactivité et révocation

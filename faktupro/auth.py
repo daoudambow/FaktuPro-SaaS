@@ -10,7 +10,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .currency import CURRENCIES, DEFAULT_CURRENCY
 from .db import get_db
-from .decorators import login_required, user_required
+from .decorators import user_required
 from .emails import absolute_url, send_email
 from .security import (
     consume_backup_code,
@@ -76,6 +76,20 @@ def _clear_pending_2fa() -> None:
         session.pop(key, None)
 
 
+def _default_landing_url(user=None) -> str:
+    """Page d'accueil selon le compte : entreprise, console plateforme ou onboarding."""
+    if g.get("company"):
+        return url_for("main.dashboard")
+    current = user or g.get("user") or {}
+    try:
+        is_superadmin = int(current["is_superadmin"] or 0)
+    except (KeyError, IndexError, TypeError):
+        is_superadmin = 0
+    if is_superadmin:
+        return url_for("platform.index")
+    return url_for("companies.onboarding")
+
+
 def _send_verification_email(db, user) -> None:
     token = create_auth_token(db, user["id"], "verify_email", hours=48)
     link = absolute_url("auth.verify_email", token=token)
@@ -93,7 +107,7 @@ def setup():
     user_count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if user_count > 0:
         if g.get("user"):
-            return redirect(url_for("main.dashboard"))
+            return redirect(_default_landing_url())
         return redirect(url_for("auth.login"))
 
     data = {"name": "", "email": "", "company_name": "Mon Entreprise", "country": "", "base_currency": "XOF"}
@@ -120,9 +134,12 @@ def setup():
             errors["confirm_password"] = "Les deux mots de passe ne correspondent pas."
 
         if not errors:
+            # Le premier compte est administrateur de SON entreprise uniquement.
+            # Le rôle plateforme (superadmin) est réservé à un compte dédié créé
+            # explicitement en CLI, jamais attribué automatiquement.
             cur = db.execute(
                 "INSERT INTO users (name, email, password_hash, role, is_active, is_superadmin, email_verified_at) "
-                "VALUES (?, ?, ?, 'admin', 1, 1, datetime('now'))",
+                "VALUES (?, ?, ?, 'admin', 1, 0, datetime('now'))",
                 (data["name"], data["email"], generate_password_hash(password)),
             )
             user_id = cur.lastrowid
@@ -130,7 +147,7 @@ def setup():
                 db, user_id, data["company_name"], data["base_currency"], data["country"], "", "professional", 14
             )
             user = {"id": user_id, "name": data["name"], "email": data["email"], "role": "admin"}
-            g.user = dict(user, is_superadmin=1)
+            g.user = dict(user, is_superadmin=0)
             g.company = active_company_for_user(db, user_id, company_id)
             log_activity(db, "setup", "user", user_id, "Création du compte administrateur initial")
             db.commit()
@@ -144,7 +161,7 @@ def setup():
 @bp.route("/inscription", methods=["GET", "POST"])
 def register():
     if g.get("user"):
-        return redirect(url_for("main.dashboard"))
+        return redirect(_default_landing_url())
     data = {
         "name": "", "email": "", "company_name": "", "country": "", "legal_form": "",
         "base_currency": DEFAULT_CURRENCY,
@@ -221,16 +238,16 @@ def verify_email(token: str):
     row = consume_auth_token(db, token, "verify_email")
     if not row:
         flash("Lien de vérification invalide ou expiré.", "error")
-        return redirect(url_for("main.dashboard") if g.get("user") else url_for("auth.login"))
+        return redirect(_default_landing_url() if g.get("user") else url_for("auth.login"))
     db.execute("UPDATE users SET email_verified_at = datetime('now') WHERE id = ?", (row["user_id"],))
     log_activity(db, "verification_email", "user", row["user_id"], "Adresse e-mail vérifiée")
     db.commit()
     flash("Votre adresse e-mail est vérifiée.", "success")
-    return redirect(url_for("main.dashboard") if g.get("user") else url_for("auth.login"))
+    return redirect(_default_landing_url() if g.get("user") else url_for("auth.login"))
 
 
 @bp.post("/renvoyer-verification")
-@login_required
+@user_required
 def resend_verification():
     db = get_db()
     user = db.execute("SELECT id, name, email, email_verified_at FROM users WHERE id = ?", (g.user["id"],)).fetchone()
@@ -261,13 +278,15 @@ def _complete_login(db, user, next_param: str = ""):
     db.commit()
     _start_session(db, user, user["session_epoch"], company["id"] if company else None)
     flash(f"Bon retour, {user['name'].split()[0]} !", "success")
-    return redirect(next_param or url_for("main.dashboard"))
+    if not next_param:
+        next_param = _default_landing_url(user)
+    return redirect(next_param)
 
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if g.get("user"):
-        return redirect(url_for("main.dashboard"))
+        return redirect(_default_landing_url())
 
     next_param = safe_next_url(request.values.get("next"), "")
     email = ""
@@ -375,7 +394,7 @@ def login_2fa():
 
 
 @bp.post("/logout")
-@login_required
+@user_required
 def logout():
     db = get_db()
     sid = session.get("session_id")
@@ -392,7 +411,7 @@ def logout():
 @bp.route("/mot-de-passe-oublie", methods=["GET", "POST"])
 def forgot_password():
     if g.get("user"):
-        return redirect(url_for("main.dashboard"))
+        return redirect(_default_landing_url())
     if request.method == "POST":
         email = clean_line(request.form.get("email"), 160).lower()
         if is_valid_email(email):
@@ -449,7 +468,7 @@ def reset_password(token: str):
 
 
 @bp.get("/profil")
-@login_required
+@user_required
 def profile():
     db = get_db()
     row = db.execute(
@@ -460,7 +479,7 @@ def profile():
 
 
 @bp.post("/profil")
-@login_required
+@user_required
 def profile_update():
     name = clean_line(request.form.get("name"), 120)
     if not name:
@@ -475,7 +494,7 @@ def profile_update():
 
 
 @bp.post("/profil/mot-de-passe")
-@login_required
+@user_required
 def profile_password():
     current = request.form.get("current_password") or ""
     new = request.form.get("new_password") or ""

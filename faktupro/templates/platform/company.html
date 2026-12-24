@@ -14,19 +14,16 @@
     <div class="card-head">
       <div>
         <h2>Informations de l'entreprise</h2>
-        <p class="card-sub">Identité, propriétaire et état d'activation.</p>
+        <p class="card-sub">Identité de facturation et état d'activation.</p>
       </div>
       {% if company.is_active %}<span class="badge badge-paid">Active</span>{% else %}<span class="badge badge-cancelled">Désactivée</span>{% endif %}
     </div>
     <dl class="meta-grid">
       <div><dt>Identifiant</dt><dd>#{{ company.id }}</dd></div>
       <div><dt>Slug</dt><dd>{{ company.slug }}</dd></div>
-      <div><dt>Forme juridique</dt><dd>{{ company.legal_form or '—' }}</dd></div>
-      <div><dt>Pays</dt><dd>{{ company.country or '—' }}</dd></div>
       <div><dt>Devise de base</dt><dd>{{ company.base_currency }}</dd></div>
       <div><dt>Créée le</dt><dd>{{ company.created_at|datetimefr }}</dd></div>
     </dl>
-    {% if g.user.role == 'admin' %}
     <div class="subscription-actions">
       <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="{{ 'Désactiver' if company.is_active else 'Activer' }} l'entreprise {{ company.name }} ?" data-confirm-variant="{{ 'danger' if company.is_active else 'primary' }}" data-confirm-ok="{{ 'Désactiver' if company.is_active else 'Activer' }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -34,7 +31,6 @@
         <button type="submit" class="btn {{ 'btn-danger-ghost' if company.is_active else 'btn-secondary' }}">{{ icon('building', 16) }} {{ 'Désactiver l\'entreprise' if company.is_active else 'Activer l\'entreprise' }}</button>
       </form>
     </div>
-    {% endif %}
   </section>
 
   <section class="card">
@@ -135,61 +131,6 @@
         </div>
       </div>
     </div>
-  </section>
-</div>
-
-<div class="dash-grid">
-  <section class="card">
-    <div class="card-head">
-      <div>
-        <h2>Utilisateurs de l'entreprise</h2>
-        <p class="card-sub">{{ users|length }} membre{{ 's' if users|length != 1 }}.</p>
-      </div>
-    </div>
-    {% if users %}
-    <div class="table-wrap">
-      <table class="table">
-        <thead><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Statut</th><th>Dernière connexion</th></tr></thead>
-        <tbody>
-          {% for u in users %}
-          <tr>
-            <td class="strong">{{ u.name }}</td>
-            <td>{{ u.email }}</td>
-            <td>{{ 'Administrateur' if u.role == 'admin' else 'Agent' }}</td>
-            <td>{% if u.is_active %}<span class="badge badge-paid">Actif</span>{% else %}<span class="badge badge-draft">Désactivé</span>{% endif %}</td>
-            <td class="nowrap">{{ u.last_login|datetimefr }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <div class="empty-state empty-state-sm"><p class="muted">Aucun utilisateur.</p></div>
-    {% endif %}
-  </section>
-
-  <section class="card">
-    <div class="card-head">
-      <div>
-        <h2>Journal récent</h2>
-        <p class="card-sub">20 dernières actions de l'entreprise.</p>
-      </div>
-    </div>
-    {% if logs %}
-    <ul class="activity-list">
-      {% for log in logs %}
-      <li>
-        <span class="avatar avatar-sm">{{ log.user_name|initials }}</span>
-        <div class="activity-body">
-          <p>{{ log.details or log.action }}</p>
-          <span class="muted small">{{ log.user_name }} · {{ log.created_at|datetimefr }}</span>
-        </div>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <div class="empty-state empty-state-sm"><p class="muted">Aucune activité enregistrée.</p></div>
-    {% endif %}
   </section>
 </div>
 

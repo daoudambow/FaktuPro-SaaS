@@ -353,8 +353,8 @@ def _migrate_legacy(conn: sqlite3.Connection) -> bool:
             )
             if row["role"] == "admin" and first_admin_id is None:
                 first_admin_id = row["id"]
-        if first_admin_id is not None:
-            conn.execute("UPDATE users SET is_superadmin = 1 WHERE id = ?", (first_admin_id,))
+        # Aucun superadmin plateforme n'est déduit automatiquement d'une base
+        # mono-entreprise : ce rôle doit être créé explicitement en CLI.
 
     company_name = (legacy_settings.get("company_name") or "Mon Entreprise").strip() or "Mon Entreprise"
     legal_form = legacy_settings.get("company_legal_form") or ""

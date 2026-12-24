@@ -345,10 +345,36 @@ class PostgresTestCase(unittest.TestCase):
         for path in (
             "/admin/utilisateurs", "/admin/utilisateurs/nouveau", "/admin/journal",
             "/admin/parametres", "/abonnement", "/entreprises", "/profil", "/profil/securite",
-            "/plateforme", "/plateforme/formules",
         ):
             self.assertEqual(self.get(path).status_code, 200, path)
         self.assertEqual(self.get("/admin/journal/export.csv").status_code, 200)
+        self.assertEqual(self.get("/plateforme").status_code, 403)
+
+        # Compte plateforme dédié, distinct de l'admin d'entreprise.
+        runner = self.app.test_cli_runner()
+        created = runner.invoke(
+            args=[
+                "create-platform-admin",
+                "--name", "Equipe Plateforme",
+                "--email", "plateforme@faktupro.test",
+                "--password", "PlateformePass123",
+            ]
+        )
+        self.assertEqual(created.exit_code, 0, created.output)
+        platform_client = self.app.test_client()
+        platform_client.get("/login")
+        with platform_client.session_transaction() as sess:
+            sess["_csrf"] = "jeton-plateforme"
+        platform_client.post(
+            "/login",
+            data={
+                "csrf_token": "jeton-plateforme",
+                "email": "plateforme@faktupro.test",
+                "password": "PlateformePass123",
+            },
+        )
+        self.assertEqual(platform_client.get("/plateforme").status_code, 200)
+        self.assertEqual(platform_client.get("/plateforme/formules").status_code, 200)
 
         # Abonnement : demande manuelle, activation, annulation et reprise.
         resp = self.post("/abonnement/choisir", {"plan_code": "business", "billing_cycle": "monthly"})

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from .billing import (
     CYCLE_LABELS,
@@ -22,29 +22,30 @@ from .billing import (
 )
 from .db import get_db
 from .decorators import platform_admin_required
-from .tenancy import company_users
 from .utils import clean_line, parse_int
 
 bp = Blueprint("platform", __name__, url_prefix="/plateforme")
 
 
 def _company_or_404(db, company_id: int):
-    row = db.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
+    row = db.execute(
+        "SELECT id, name, slug, base_currency, is_active, created_at FROM companies WHERE id = ?",
+        (company_id,),
+    ).fetchone()
     if not row:
         abort(404)
     return row
 
 
 def _log_platform(db, company_id: int, details: str) -> None:
-    user = g.get("user") or {}
     try:
+        # Ne pas exposer l'identité personnelle du superadmin dans le journal du client.
         db.execute(
             "INSERT INTO activity_log (company_id, user_id, user_name, action, entity, entity_id, details, ip) "
-            "VALUES (?, ?, ?, 'plateforme', 'entreprise', ?, ?, '')",
+            "VALUES (?, NULL, ?, 'plateforme', 'entreprise', ?, ?, '')",
             (
                 company_id,
-                user.get("id"),
-                f"{user.get('name', 'Superadmin')} (plateforme)",
+                "Équipe FaktuPro (plateforme)",
                 company_id,
                 clean_line(details, 300),
             ),
@@ -59,7 +60,7 @@ def index():
     db = get_db()
     rows = db.execute(
         """
-        SELECT c.*, u.name AS owner_name, u.email AS owner_email,
+        SELECT c.id, c.name, c.slug, c.base_currency, c.country, c.is_active, c.created_at,
                s.plan_code, s.status AS subscription_status, s.billing_cycle,
                s.trial_ends_at, s.current_period_start, s.current_period_end,
                s.cancel_at_period_end,
@@ -69,7 +70,6 @@ def index():
                (SELECT COUNT(*) FROM products pr WHERE pr.company_id = c.id) AS products_count,
                (SELECT COUNT(*) FROM invoices i WHERE i.company_id = c.id) AS invoices_count
         FROM companies c
-        LEFT JOIN users u ON u.id = c.owner_user_id
         LEFT JOIN subscriptions s ON s.company_id = c.id
         LEFT JOIN plans p ON p.code = s.plan_code
         ORDER BY c.id DESC
@@ -130,24 +130,18 @@ def company_detail(company_id: int):
     db = get_db()
     company = _company_or_404(db, company_id)
     state = subscription_state(db, company_id)
-    users = company_users(db, company_id)
     usage = usage_counts(db, company_id)
     transactions = db.execute(
         "SELECT t.*, p.name AS plan_name FROM billing_transactions t "
         "LEFT JOIN plans p ON p.code = t.plan_code WHERE t.company_id = ? ORDER BY t.id DESC LIMIT 30",
         (company_id,),
     ).fetchall()
-    logs = db.execute(
-        "SELECT * FROM activity_log WHERE company_id = ? ORDER BY id DESC LIMIT 20", (company_id,)
-    ).fetchall()
     return render_template(
         "platform/company.html",
         company=company,
         state=state,
-        users=users,
         usage=usage,
         transactions=transactions,
-        logs=logs,
         plans=list_plans(db),
         status_labels=STATUS_LABELS,
         cycle_labels=CYCLE_LABELS,

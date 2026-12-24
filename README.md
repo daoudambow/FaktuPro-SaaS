@@ -94,16 +94,16 @@ Les quotas sont vérifiés côté serveur à chaque création (utilisateurs, cli
 
 ## Rôles et accès
 
-| Action | Agent | Admin d'entreprise | Superadmin |
+| Action | Agent | Admin d'entreprise | Superadmin plateforme |
 | --- | :---: | :---: | :---: |
-| Factures, clients, produits, paiements, rapports | Oui | Oui | Oui |
-| Supprimer un paiement | Non | Oui | Oui |
-| Utilisateurs, journal, paramètres, devises | Non (403) | Oui | Oui |
-| Abonnement (consultation) | Oui | Oui | Oui |
-| Choisir / annuler une formule | Non | Oui | Oui |
+| Factures, clients, produits, paiements, rapports | Oui | Oui | Non (aucune entreprise) |
+| Supprimer un paiement | Non | Oui | Non (aucune entreprise) |
+| Utilisateurs, journal, paramètres, devises | Non (403) | Oui | Non (aucune entreprise) |
+| Abonnement (consultation) | Oui | Oui | Non (aucune entreprise) |
+| Choisir / annuler une formule | Non | Oui | Non (aucune entreprise) |
 | Console `/plateforme` | Non (403) | Non (403) | Oui |
 
-Le premier compte créé via `/setup` ou `create-admin` est **superadmin** et administrateur de sa première entreprise.
+Le compte créé via `/setup` ou `create-admin` est **administrateur de sa propre entreprise**, sans aucun droit plateforme. Le **superadmin plateforme** est un compte dédié distinct, créé explicitement avec `create-platform-admin`, sans entreprise cliente. La console `/plateforme` ne montre que les données d'abonnement agrégées : elle n'affiche ni e-mails, ni membres, ni journal d'activité des entreprises.
 
 ---
 
@@ -186,8 +186,8 @@ Au premier lancement, la base et le schéma sont créés automatiquement. Aucun 
 
 1. Démarrez le serveur.
 2. Ouvrez `http://127.0.0.1:5000/` : vous êtes redirigé vers `/setup`.
-3. Créez le compte superadmin et sa première entreprise.
-4. Vous arrivez sur le tableau de bord ; la console `/plateforme` est accessible.
+3. Créez le compte administrateur et sa première entreprise.
+4. Vous arrivez sur le tableau de bord de votre entreprise ; la console `/plateforme` n'est pas accessible à ce compte.
 
 Une fois un utilisateur créé, `/setup` est définitivement fermé. Les entreprises suivantes s'inscrivent via `/inscription`.
 
@@ -195,7 +195,10 @@ Une fois un utilisateur créé, `/setup` est définitivement fermé. Les entrepr
 
 ```bash
 flask --app app create-admin
+flask --app app create-platform-admin
 ```
+
+`create-admin` crée un administrateur d'entreprise (sans droit plateforme). `create-platform-admin` crée un superadmin plateforme dédié, sans entreprise cliente, distinct de tous les comptes clients.
 
 ### Données de démonstration (facultatif)
 
@@ -266,7 +269,8 @@ Sauvegardez toujours la base avant une migration. Pour migrer une base SQLite ex
 | Commande | Description |
 | --- | --- |
 | `flask --app app init-db` | Crée les tables manquantes (idempotent, ne supprime aucune donnée). |
-| `flask --app app create-admin` | Crée un compte administrateur en interactif. |
+| `flask --app app create-admin` | Crée un compte administrateur d'entreprise et son entreprise (sans droit plateforme). |
+| `flask --app app create-platform-admin` | Crée un superadmin plateforme dédié, sans entreprise cliente (2FA obligatoire en production). |
 | `flask --app app seed-demo` | Insère des données de démonstration (si les tables sont vides). |
 | `flask --app app backup-create` | Crée immédiatement une sauvegarde chiffrée de la base. |
 | `flask --app app backup-auto` | Crée une sauvegarde si l'intervalle configuré est atteint (cron). |
@@ -411,7 +415,7 @@ flask --app app backup-restore instance/backups/faktupro-XXXX.fpbackup --yes
 | --- | --- |
 | `ModuleNotFoundError: No module named 'flask'` | Utilisez le Python de l'environnement virtuel ou activez `.venv`. |
 | L'application redirige toujours vers `/setup` | La base est vide : créez le premier compte. |
-| `/setup` redirige vers `/login` | Un utilisateur existe déjà ; connectez-vous ou utilisez `create-admin`. |
+| `/setup` redirige vers `/login` | Un utilisateur existe déjà ; connectez-vous, ou créez un compte avec `create-admin` / `create-platform-admin`. |
 | `SECRET_KEY est obligatoire` | Renseignez `SECRET_KEY` dans `.env`. |
 | E-mails non reçus | Renseignez `SMTP_*` ; sinon les messages restent dans `email_outbox`. |
 | Paiement d'abonnement bloqué | En mode `manual`, validez la transaction depuis `/plateforme`. |

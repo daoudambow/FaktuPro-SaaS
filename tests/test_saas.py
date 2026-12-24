@@ -119,6 +119,19 @@ class SaaSTestCase(unittest.TestCase):
     def logout(self):
         return self.post("/logout")
 
+    def create_platform_admin(self, email="plateforme@faktupro.test", password="PlateformePass123"):
+        runner = self.app.test_cli_runner()
+        result = runner.invoke(
+            args=[
+                "create-platform-admin",
+                "--name", "Equipe Plateforme",
+                "--email", email,
+                "--password", password,
+            ]
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        return email, password
+
     add_member = add_member
 
     def company_id(self, name="Mon Entreprise"):
@@ -370,6 +383,8 @@ class SaaSTestCase(unittest.TestCase):
     def test_billing_request_and_platform_manual_validation(self):
         self.setup_admin()
         cid = self.company_id()
+        resp = self.add_member("membre.prive@faktupro.test", "MembrePass123", "Membre Prive")
+        self.assertEqual(resp.status_code, 200)
 
         billing = self.get("/abonnement")
         self.assertEqual(billing.status_code, 200)
@@ -385,11 +400,31 @@ class SaaSTestCase(unittest.TestCase):
         self.assertEqual(tx["amount"], 599000)
         self.assertEqual(tx["currency_code"], "XOF")
 
+        # L'admin d'entreprise n'a aucun accès à la console plateforme.
+        self.assertEqual(self.get("/plateforme").status_code, 403)
+        self.assertEqual(self.get(f"/plateforme/entreprises/{cid}").status_code, 403)
+        self.assertEqual(self.get("/plateforme/formules").status_code, 403)
+
+        self.logout()
+        platform_email, platform_password = self.create_platform_admin()
+        self.login(platform_email, platform_password)
         platform = self.get("/plateforme")
         self.assertEqual(platform.status_code, 200)
-        self.assertIn("Console superadmin", platform.get_data(as_text=True))
-        self.assertEqual(self.get(f"/plateforme/entreprises/{cid}").status_code, 200)
+        platform_html = platform.get_data(as_text=True)
+        self.assertIn("Console superadmin", platform_html)
+        self.assertIn("Mon Entreprise", platform_html)
+        self.assertNotIn("admin@faktupro.test", platform_html)
+        self.assertNotIn("membre.prive@faktupro.test", platform_html)
+        detail = self.get(f"/plateforme/entreprises/{cid}")
+        self.assertEqual(detail.status_code, 200)
+        detail_html = detail.get_data(as_text=True)
+        self.assertNotIn("admin@faktupro.test", detail_html)
+        self.assertNotIn("membre.prive@faktupro.test", detail_html)
+        self.assertNotIn("Membre Prive", detail_html)
+        self.assertNotIn("Journal récent", detail_html)
         self.assertEqual(self.get("/plateforme/formules").status_code, 200)
+        self.assertEqual(self.get("/profil").status_code, 200)
+        self.assertEqual(self.get("/profil/securite").status_code, 200)
 
         resp = self.post(
             f"/plateforme/entreprises/{cid}/action",
@@ -410,6 +445,79 @@ class SaaSTestCase(unittest.TestCase):
         self.post(f"/plateforme/entreprises/{cid}/action", {"action": "resume"})
         sub = self.query_one("SELECT status FROM subscriptions WHERE company_id = ?", (cid,))
         self.assertEqual(sub["status"], "active")
+
+        resp = self.logout()
+        self.assertEqual(resp.request.path, "/login")
+
+    def test_setup_admin_is_enterprise_only_and_sees_no_other_client(self):
+        self.setup_admin()
+        admin = self.query_one("SELECT * FROM users WHERE email = 'admin@faktupro.test'")
+        self.assertEqual(int(admin["is_superadmin"]), 0)
+        self.logout()
+        resp = self.post(
+            "/inscription",
+            {
+                "name": "Client MHD",
+                "email": "client@mhd.test",
+                "company_name": "mhdcompany",
+                "legal_form": "SARL",
+                "country": "Sénégal",
+                "base_currency": "XOF",
+                "password": "ClientMhdPass123",
+                "confirm_password": "ClientMhdPass123",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        other = self.query_one("SELECT id FROM companies WHERE name = 'mhdcompany'")
+        self.assertIsNotNone(other)
+        self.logout()
+        login_resp = self.login()
+        self.assertEqual(login_resp.status_code, 200)
+        for path in ("/plateforme", f"/plateforme/entreprises/{other['id']}", "/plateforme/formules"):
+            self.assertEqual(self.get(path).status_code, 403, path)
+        home = self.get("/dashboard").get_data(as_text=True)
+        self.assertNotIn("mhdcompany", home)
+        self.assertNotIn("client@mhd.test", home)
+        self.assertNotIn("Console superadmin", home)
+        self.assertNotIn("Superadmin", home)
+
+    def test_cli_admin_accounts_are_separated(self):
+        self.setup_admin()
+        sql = "SELECT name, email, password_hash, role, is_active, is_superadmin, session_epoch FROM users WHERE email = ?"
+        before = dict(self.query_one(sql, ("admin@faktupro.test",)))
+        runner = self.app.test_cli_runner()
+        result = runner.invoke(
+            args=[
+                "create-admin",
+                "--name", "Pirate",
+                "--email", "admin@faktupro.test",
+                "--password", "PiratePass123",
+                "--company", "Pirate SARL",
+            ]
+        )
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(dict(self.query_one(sql, ("admin@faktupro.test",))), before)
+        result = runner.invoke(
+            args=[
+                "create-admin",
+                "--name", "Admin Entreprise",
+                "--email", "entreprise@faktupro.test",
+                "--password", "EntreprisePass123",
+                "--company", "Entreprise Deux",
+            ]
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        created = self.query_one("SELECT is_superadmin FROM users WHERE email = ?", ("entreprise@faktupro.test",))
+        self.assertEqual(int(created["is_superadmin"]), 0)
+        platform = runner.invoke(
+            args=[
+                "create-platform-admin",
+                "--name", "Admin Plateforme",
+                "--email", "entreprise@faktupro.test",
+                "--password", "PlateformePass123",
+            ]
+        )
+        self.assertNotEqual(platform.exit_code, 0)
 
     def test_platform_and_admin_permissions_for_agent(self):
         self.setup_admin()
