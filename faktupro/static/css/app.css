@@ -39,6 +39,7 @@
 *::after { box-sizing: border-box; }
 
 html { -webkit-text-size-adjust: 100%; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -714,6 +715,7 @@ input[type="file"].input { padding: 7px 10px; }
 .search-field { position: relative; display: flex; align-items: center; flex: 1 1 280px; min-width: min(340px, 100%); }
 .search-field .icon { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
 .search-field .input { padding-left: 36px; }
+.search-status { margin: 0; color: var(--muted); font-size: .84rem; }
 
 .tabs {
   display: flex;
@@ -766,6 +768,8 @@ input[type="file"].input { padding: 7px 10px; }
 .table td strong, .table td .strong { color: var(--text); }
 .table tbody tr:last-child td { border-bottom: none; }
 .table tbody tr:hover td { background: #fafbfd; }
+.table .search-empty-cell { padding: 26px 16px; text-align: center; color: var(--muted); }
+.table tbody tr.search-empty-row:hover td { background: transparent; }
 .table .num, .num { text-align: right; font-variant-numeric: tabular-nums; }
 .table .actions-col, .actions-col { text-align: right; white-space: nowrap; }
 .row-overdue td { background: #fffafa; }

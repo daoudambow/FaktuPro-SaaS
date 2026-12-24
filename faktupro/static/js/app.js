@@ -783,6 +783,119 @@
   }
 
   /* ------------------------------------------------------------------------
+     Recherche instantanée côté client (listes clients et produits)
+     ------------------------------------------------------------------------ */
+  function normalizeSearchText(value) {
+    var text = String(value || "").toLowerCase();
+    if (typeof text.normalize === "function") {
+      text = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+    return text.replace(/œ/g, "oe").replace(/æ/g, "ae");
+  }
+
+  function initLiveSearch() {
+    document.querySelectorAll("form[data-live-search]").forEach(function (form) {
+      var input = form.querySelector("[data-live-search-input]");
+      var table = document.querySelector("[data-live-search-table]");
+      if (!input || !table) {
+        return;
+      }
+      var status = document.querySelector("[data-live-search-status]");
+      var reset = form.querySelector("[data-live-search-reset]");
+      var emptyRow = table.querySelector(".search-empty-row");
+      var rows = [];
+      table.querySelectorAll("tbody tr[data-search-text]").forEach(function (row) {
+        rows.push({
+          row: row,
+          text: normalizeSearchText(row.getAttribute("data-search-text") || row.textContent)
+        });
+      });
+      var pages = parseInt(form.getAttribute("data-live-search-pages") || "1", 10) || 1;
+      var total = parseInt(form.getAttribute("data-live-search-total") || String(rows.length), 10) || rows.length;
+      var singular = form.getAttribute("data-live-search-item") || "résultat";
+      var plural = singular + "s";
+      var serverQuery = input.value.trim() !== "";
+      var timer = null;
+
+      function countLabel(count) {
+        if (count === 0) {
+          return "Aucun " + singular + " affiché";
+        }
+        return count + " " + (count > 1 ? plural : singular) + " affiché" + (count > 1 ? "s" : "");
+      }
+
+      function applyFilter() {
+        var terms = normalizeSearchText(input.value).trim().split(/\s+/).filter(Boolean);
+        var queryActive = terms.length > 0;
+        var visible = 0;
+        rows.forEach(function (item) {
+          var show = !queryActive || terms.every(function (term) {
+            return item.text.indexOf(term) !== -1;
+          });
+          item.row.hidden = !show;
+          if (show) {
+            visible++;
+          }
+        });
+        if (emptyRow) {
+          emptyRow.hidden = !(queryActive && visible === 0);
+          if (queryActive && visible === 0) {
+            var cell = emptyRow.querySelector("td");
+            if (cell) {
+              cell.textContent = pages > 1
+                ? "Aucun résultat sur cette page. Appuyez sur Entrée pour lancer la recherche sur les " + total + " " + plural + "."
+                : "Aucun résultat pour cette recherche.";
+            }
+          }
+        }
+        if (status) {
+          if (!queryActive) {
+            status.hidden = true;
+            status.textContent = "";
+          } else {
+            status.textContent = pages > 1
+              ? countLabel(visible) + " sur cette page · " + total + " " + (total > 1 ? plural : singular) + " au total"
+              : countLabel(visible);
+            status.hidden = false;
+          }
+        }
+        if (reset) {
+          reset.hidden = !(queryActive || serverQuery);
+        }
+      }
+
+      function scheduleFilter() {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        timer = setTimeout(function () {
+          timer = null;
+          applyFilter();
+        }, 250);
+      }
+
+      input.addEventListener("input", scheduleFilter);
+      input.addEventListener("search", scheduleFilter);
+
+      if (reset) {
+        reset.addEventListener("click", function (event) {
+          if (serverQuery) {
+            return;
+          }
+          event.preventDefault();
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          input.value = "";
+          applyFilter();
+          input.focus();
+        });
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------------
      Démarrage
      ------------------------------------------------------------------------ */
   function boot() {
@@ -792,6 +905,7 @@
     initPasswordToggles();
     initPrint();
     initInvoiceForm();
+    initLiveSearch();
   }
 
   if (document.readyState === "loading") {

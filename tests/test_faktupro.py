@@ -374,6 +374,29 @@ class ClientProductTests(FaktuProTestCase):
         self.assertIn("Impossible de supprimer", resp.get_data(as_text=True))
         self.assertIsNotNone(self.query_one("SELECT id FROM clients WHERE id = ?", (client_id,)))
 
+    def test_live_search_hooks_and_progressive_fallback(self):
+        self.create_client(
+            "Awa Ndiaye", company="Boulangerie du Plateau", city="Dakar", ninea="SN123"
+        )
+        self.create_product("Routeur Wi-Fi", sku="RTR-200")
+
+        html = self.get("/clients").get_data(as_text=True)
+        self.assertIn('data-live-search data-live-search-pages="1" data-live-search-total="1" data-live-search-item="client"', html)
+        self.assertIn("data-live-search-input", html)
+        self.assertIn("data-live-search-table", html)
+        self.assertIn("data-live-search-status", html)
+        self.assertIn("data-live-search-reset hidden", html)
+        self.assertIn('data-search-text="Awa Ndiaye Boulangerie du Plateau Dakar SN123"', html)
+        self.assertIn('class="search-empty-row" hidden', html)
+        filtered = self.get("/clients?q=Awa").get_data(as_text=True)
+        self.assertIn("data-live-search-reset>Réinitialiser</a>", filtered)
+        self.assertNotIn("data-live-search-reset hidden", filtered)
+
+        html = self.get("/produits").get_data(as_text=True)
+        self.assertIn('data-live-search data-live-search-pages="1" data-live-search-total="1" data-live-search-item="produit"', html)
+        self.assertIn('data-search-text="Routeur Wi-Fi RTR-200 Divers Description de test"', html)
+        self.assertIn("data-live-search-reset hidden", html)
+
     def test_product_crud_duplicate_sku_and_filters(self):
         resp = self.post("/produits/nouveau", {"name": "", "price": "abc"})
         self.assertIn("obligatoire", resp.get_data(as_text=True))

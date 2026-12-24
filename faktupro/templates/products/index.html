@@ -17,21 +17,22 @@
     <a class="tab {{ 'active' if stock_filter == key }}" href="{{ url_for('products.index', stock=key if key != 'all' else None, q=q or None) }}">{{ label }}</a>
     {% endfor %}
   </div>
-  <form class="search-form" method="get" action="{{ url_for('products.index') }}" role="search">
+  <form class="search-form" method="get" action="{{ url_for('products.index') }}" role="search" data-live-search data-live-search-pages="{{ pages }}" data-live-search-total="{{ total }}" data-live-search-item="produit">
     {% if stock_filter != 'all' %}<input type="hidden" name="stock" value="{{ stock_filter }}">{% endif %}
     <span class="search-field">
       {{ icon('search', 18) }}
-      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, code, catégorie…" aria-label="Rechercher un produit">
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, code, catégorie…" aria-label="Rechercher un produit" data-live-search-input>
     </span>
     <button class="btn btn-secondary" type="submit">Rechercher</button>
-    {% if q %}<a class="btn btn-ghost" href="{{ url_for('products.index', stock=stock_filter if stock_filter != 'all' else None) }}">Réinitialiser</a>{% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('products.index', stock=stock_filter if stock_filter != 'all' else None) }}" data-live-search-reset{% if not q %} hidden{% endif %}>Réinitialiser</a>
   </form>
 </div>
+<p class="search-status" data-live-search-status role="status" aria-live="polite" hidden></p>
 
 <section class="card">
   {% if products %}
   <div class="table-wrap">
-    <table class="table">
+    <table class="table" data-live-search-table>
       <thead>
         <tr>
           <th>Produit / service</th>
@@ -44,7 +45,7 @@
       </thead>
       <tbody>
         {% for p in products %}
-        <tr>
+        <tr data-search-text="{{ [p.name, p.sku, p.category, p.description]|select|join(' ') }}">
           <td>
             <div class="cell-entity">
               <span class="avatar avatar-sm">{{ p.name|initials }}</span>
@@ -100,6 +101,12 @@
           </td>
         </tr>
         {% endfor %}
+        <tr class="search-empty-row" hidden>
+          <td colspan="6" class="search-empty-cell">
+            Aucun résultat pour cette recherche.
+            {% if pages > 1 %}Appuyez sur Entrée pour lancer la recherche sur les {{ total }} articles.{% else %}Essayez d'autres mots-clés.{% endif %}
+          </td>
+        </tr>
       </tbody>
     </table>
   </div>

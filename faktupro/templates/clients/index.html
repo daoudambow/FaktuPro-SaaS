@@ -11,20 +11,21 @@
 
 {% block content %}
 <div class="toolbar">
-  <form class="search-form" method="get" action="{{ url_for('clients.index') }}" role="search">
+  <form class="search-form" method="get" action="{{ url_for('clients.index') }}" role="search" data-live-search data-live-search-pages="{{ pages }}" data-live-search-total="{{ total }}" data-live-search-item="client">
     <span class="search-field">
       {{ icon('search', 18) }}
-      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, société, e-mail, téléphone, ville, NINEA…" aria-label="Rechercher un client">
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, société, e-mail, téléphone, ville, NINEA…" aria-label="Rechercher un client" data-live-search-input>
     </span>
     <button class="btn btn-secondary" type="submit">Rechercher</button>
-    {% if q %}<a class="btn btn-ghost" href="{{ url_for('clients.index') }}">Réinitialiser</a>{% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('clients.index') }}" data-live-search-reset{% if not q %} hidden{% endif %}>Réinitialiser</a>
   </form>
 </div>
+<p class="search-status" data-live-search-status role="status" aria-live="polite" hidden></p>
 
 <section class="card">
   {% if clients %}
   <div class="table-wrap">
-    <table class="table">
+    <table class="table" data-live-search-table>
       <thead>
         <tr>
           <th>Client</th>
@@ -37,7 +38,7 @@
       </thead>
       <tbody>
         {% for client in clients %}
-        <tr>
+        <tr data-search-text="{{ [client.name, client.company, client.email, client.phone, client.city, client.ninea]|select|join(' ') }}">
           <td>
             <div class="cell-entity">
               <span class="avatar avatar-sm">{{ client.name|initials }}</span>
@@ -69,6 +70,12 @@
           </td>
         </tr>
         {% endfor %}
+        <tr class="search-empty-row" hidden>
+          <td colspan="6" class="search-empty-cell">
+            Aucun résultat sur cette page.
+            {% if pages > 1 %}Appuyez sur Entrée pour lancer la recherche sur les {{ total }} clients.{% else %}Essayez d'autres mots-clés.{% endif %}
+          </td>
+        </tr>
       </tbody>
     </table>
   </div>
