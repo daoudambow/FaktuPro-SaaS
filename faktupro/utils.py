@@ -36,6 +36,7 @@ STATUS_LABELS = {
 ROLE_LABELS = {"admin": "Administrateur", "agent": "Agent"}
 
 DEFAULT_SETTINGS = {
+    "reminders_enabled": "0",
     # Identité et coordonnées de l'entreprise
     "company_name": "Mon Entreprise",
     "company_legal_form": "SARL",

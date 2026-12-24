@@ -7,6 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 
+from . import snapshot
 from .billing import quota_problem
 from .currency import (
     CURRENCIES,
@@ -511,6 +512,7 @@ def detail(invoice_id: int):
         """,
         (invoice_id, cid),
     ).fetchall()
+    invoice, _ = snapshot.apply(invoice)
     remaining = max(0, invoice["total"] - invoice["amount_paid"])
     return render_template(
         "invoices/detail.html",
@@ -547,7 +549,7 @@ def edit(invoice_id: int):
         data, items, errors = _parse_invoice_form(request.form, db, settings)
         if not errors:
             with db:
-                db.execute(
+                changed = db.execute(
                     """
                     UPDATE invoices SET client_id = ?, issue_date = ?, due_date = ?, notes = ?,
                         subtotal = ?, discount = ?, tax_rate = ?, tax_amount = ?, total = ?,
@@ -561,6 +563,9 @@ def edit(invoice_id: int):
                         invoice_id, cid,
                     ),
                 )
+                if changed.rowcount != 1:
+                    flash("Cette facture n'est plus en brouillon.", "error")
+                    return redirect(url_for("invoices.detail", invoice_id=invoice_id))
                 db.execute(
                     "DELETE FROM invoice_items WHERE invoice_id = ? AND company_id = ?",
                     (invoice_id, cid),
@@ -680,7 +685,27 @@ def validate(invoice_id: int):
             )
             if updated_invoice.rowcount != 1:
                 raise ValueError("facture déjà validée")
+            snapshot.freeze(db, invoice_id, cid)
+            client = db.execute(
+                "SELECT id, credit_limit FROM clients WHERE id = ? AND company_id = ?",
+                (invoice["client_id"], cid),
+            ).fetchone()
+            if client["credit_limit"] and g.user["role"] != "admin":
+                # Verrouille le client : deux validations simultanées ne dépassent pas le plafond.
+                db.execute("UPDATE clients SET credit_limit = credit_limit WHERE id = ?", (client["id"],))
+                base = active_currency_code()
+                expr = base_amount_sql("total - amount_paid", "exchange_rate", "currency_code", base)
+                owed = db.execute(
+                    f"SELECT COALESCE(SUM({expr}), 0) FROM invoices "
+                    "WHERE company_id = ? AND client_id = ? AND status IN ('sent', 'partial')",
+                    (cid, client["id"]),
+                ).fetchone()[0]
+                if owed > client["credit_limit"]:
+                    raise PermissionError(format_money(client["credit_limit"], base))
             log_activity(db, "validation", "facture", invoice_id, f"Facture {invoice['number']} validée et envoyée")
+    except PermissionError as limit:
+        flash(f"Plafond de crédit dépassé ({limit}). Un administrateur doit valider cette facture.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     except ValueError:
         flash("La validation a échoué (stock ou statut modifié entre-temps). Réessayez.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
@@ -711,6 +736,15 @@ def cancel(invoice_id: int):
         (invoice_id, cid),
     ).fetchall()
     with db:
+        # Le changement de statut passe en premier : une seule requête peut restaurer le stock.
+        updated = db.execute(
+            "UPDATE invoices SET status = 'cancelled', cancelled_at = datetime('now'), updated_at = datetime('now') "
+            "WHERE id = ? AND company_id = ? AND status = ? AND amount_paid = 0",
+            (invoice_id, cid, invoice["status"]),
+        )
+        if updated.rowcount != 1:
+            flash("La facture a changé entre-temps : annulation non effectuée.", "error")
+            return redirect(url_for("invoices.detail", invoice_id=invoice_id))
         if invoice["status"] in ("sent", "partial"):
             for row in rows:
                 product = db.execute(
@@ -723,11 +757,6 @@ def cancel(invoice_id: int):
                         "WHERE id = ? AND company_id = ?",
                         (row["qty"], row["product_id"], cid),
                     )
-        db.execute(
-            "UPDATE invoices SET status = 'cancelled', cancelled_at = datetime('now'), updated_at = datetime('now') "
-            "WHERE id = ? AND company_id = ?",
-            (invoice_id, cid),
-        )
         log_activity(db, "annulation", "facture", invoice_id, f"Facture {invoice['number']} annulée")
     flash(f"Facture {invoice['number']} annulée." + (" Le stock a été restauré." if invoice["status"] in ("sent", "partial") else ""), "success")
     return redirect(url_for("invoices.detail", invoice_id=invoice_id))
@@ -747,7 +776,12 @@ def delete(invoice_id: int):
         flash("Seuls les brouillons peuvent être supprimés. Annulez la facture pour les autres statuts.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     with db:
-        db.execute("DELETE FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid))
+        removed = db.execute(
+            "DELETE FROM invoices WHERE id = ? AND company_id = ? AND status = 'draft'", (invoice_id, cid)
+        )
+        if removed.rowcount != 1:
+            flash("Cette facture n'est plus en brouillon.", "error")
+            return redirect(url_for("invoices.detail", invoice_id=invoice_id))
         log_activity(db, "suppression", "facture", invoice_id, f"Brouillon {invoice['number']} supprimé")
     flash(f"Brouillon {invoice['number']} supprimé.", "success")
     return redirect(url_for("invoices.index"))
@@ -778,7 +812,7 @@ def print_view(invoice_id: int):
         "SELECT * FROM payments WHERE invoice_id = ? AND company_id = ? ORDER BY paid_at, id",
         (invoice_id, cid),
     ).fetchall()
-    settings = get_settings(db)
+    invoice, settings = snapshot.apply(invoice, get_settings(db))
     return render_template(
         "invoices/print.html",
         invoice=invoice,
@@ -823,19 +857,26 @@ def add_payment(invoice_id: int):
         flash("Mode de paiement invalide.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
 
-    new_paid = invoice["amount_paid"] + amount
-    new_status = "paid" if new_paid >= invoice["total"] else "partial"
     with db:
+        # Mise à jour conditionnelle et atomique : un envoi concurrent ne peut pas dépasser le total.
+        updated = db.execute(
+            "UPDATE invoices SET amount_paid = amount_paid + ?, "
+            "status = CASE WHEN amount_paid + ? >= total THEN 'paid' ELSE 'partial' END, "
+            "updated_at = datetime('now') "
+            "WHERE id = ? AND company_id = ? AND status IN ('sent', 'partial') AND amount_paid + ? <= total",
+            (amount, amount, invoice_id, cid, amount),
+        )
+        if updated.rowcount != 1:
+            flash("La facture a changé entre-temps : paiement non enregistré.", "error")
+            return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
         db.execute(
             "INSERT INTO payments (company_id, invoice_id, amount, currency_code, method, reference, paid_at, created_by) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (cid, invoice_id, amount, code, method, reference, paid_at, g.user["id"]),
         )
-        db.execute(
-            "UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') "
-            "WHERE id = ? AND company_id = ?",
-            (new_paid, new_status, invoice_id, cid),
-        )
+        new_status = db.execute(
+            "SELECT status FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+        ).fetchone()["status"]
         log_activity(
             db, "paiement", "facture", invoice_id,
             f"Paiement de {format_money(amount, code)} ({method}) sur {invoice['number']}",
@@ -864,6 +905,11 @@ def delete_payment(payment_id: int):
         return redirect(url_for("invoices.detail", invoice_id=invoice["id"]))
 
     with db:
+        # Verrouille la facture avant de recalculer le solde.
+        db.execute(
+            "UPDATE invoices SET updated_at = datetime('now') WHERE id = ? AND company_id = ?",
+            (invoice["id"], cid),
+        )
         db.execute("DELETE FROM payments WHERE id = ? AND company_id = ?", (payment_id, cid))
         paid = db.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ? AND company_id = ?",

@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS clients (
     city TEXT NOT NULL DEFAULT '',
     ninea TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
+    credit_limit INTEGER NOT NULL DEFAULT 0,
+    reminders_off INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -170,6 +172,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     amount_paid INTEGER NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
     currency_code TEXT NOT NULL DEFAULT 'XOF',
     exchange_rate REAL NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+    snapshot TEXT,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -309,3 +312,10 @@ CREATE INDEX IF NOT EXISTS idx_login_attempts_key ON login_attempts(scope_key, a
 CREATE INDEX IF NOT EXISTS idx_billing_company ON billing_transactions(company_id, status);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked_at);
 CREATE INDEX IF NOT EXISTS idx_backup_codes_user ON user_backup_codes(user_id, used_at);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    step INTEGER NOT NULL,
+    sent_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (invoice_id, step)
+);

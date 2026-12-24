@@ -114,4 +114,13 @@
     {% endif %}
   </div>
 </div>
+{% if g.user.role == 'admin' %}
+<form method="post" action="{{ url_for('clients.credit', client_id=client.id) }}" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="credit_limit">Plafond de crédit (0 = aucun)</label>
+  <input class="input" id="credit_limit" name="credit_limit" value="{{ client.credit_limit|amount_input(app_settings.get('base_currency') or g.company.base_currency) }}">
+  <label class="checkbox"><input type="checkbox" name="reminders_off" value="1" {{ 'checked' if client.reminders_off }}> Ne pas relancer ce client</label>
+  <button class="btn btn-primary">Enregistrer</button>
+</form>
+{% endif %}
 {% endblock %}

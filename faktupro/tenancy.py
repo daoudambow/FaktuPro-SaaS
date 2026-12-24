@@ -124,10 +124,12 @@ def membership_for(db, company_id: int, user_id: int):
 def company_users(db, company_id: int) -> list:
     return db.execute(
         """
-        SELECT u.id, u.name, u.email, m.role AS role, u.is_active, u.created_at, u.last_login
+        SELECT u.id, u.name, u.email, m.role AS role,
+               CASE WHEN m.is_active = 1 AND u.is_active = 1 THEN 1 ELSE 0 END AS is_active,
+               u.created_at, u.last_login
         FROM memberships m JOIN users u ON u.id = m.user_id
-        WHERE m.company_id = ? AND m.is_active = 1
-        ORDER BY (m.role = 'admin') DESC, u.name COLLATE NOCASE
+        WHERE m.company_id = ?
+        ORDER BY (m.is_active = 1 AND u.is_active = 1) DESC, (m.role = 'admin') DESC, u.name COLLATE NOCASE
         """,
         (company_id,),
     ).fetchall()

@@ -455,9 +455,14 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "timezone": "TEXT NOT NULL DEFAULT 'Africa/Dakar'",
             "locale": "TEXT NOT NULL DEFAULT 'fr'",
         },
+        "clients": {
+            "credit_limit": "BIGINT NOT NULL DEFAULT 0",
+            "reminders_off": "INTEGER NOT NULL DEFAULT 0",
+        },
         "invoices": {
             "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
             "exchange_rate": "REAL NOT NULL DEFAULT 1",
+            "snapshot": "TEXT",
         },
         "payments": {"currency_code": "TEXT NOT NULL DEFAULT 'XOF'"},
     }
@@ -485,9 +490,14 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
             "timezone": "TEXT NOT NULL DEFAULT 'Africa/Dakar'",
             "locale": "TEXT NOT NULL DEFAULT 'fr'",
         },
+        "clients": {
+            "credit_limit": "BIGINT NOT NULL DEFAULT 0",
+            "reminders_off": "INTEGER NOT NULL DEFAULT 0",
+        },
         "invoices": {
             "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
             "exchange_rate": "DOUBLE PRECISION NOT NULL DEFAULT 1",
+            "snapshot": "TEXT",
         },
         "payments": {"currency_code": "TEXT NOT NULL DEFAULT 'XOF'"},
     }
@@ -519,6 +529,9 @@ def _init_postgres(dsn: str, reset: bool = False) -> None:
             (2,),
         )
         _ensure_columns_postgres(conn)
+        from .snapshot import backfill
+
+        backfill(conn)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -546,9 +559,13 @@ def init_db(path: str, dsn: str | None = None, reset: bool = False) -> None:
             script = SCHEMA_PATH.read_text(encoding="utf-8")
             conn.executescript("BEGIN;\n" + script + "\nCOMMIT;")
             _seed_reference(conn)
-            _ensure_columns(conn)
             conn.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)")
             conn.commit()
+        from .snapshot import backfill
+
+        _ensure_columns(conn)
+        backfill(conn)
+        conn.commit()
     finally:
         conn.close()
 

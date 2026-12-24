@@ -8,8 +8,17 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from .billing import quota_problem
 from .currency import base_amount_sql
 from .db import get_db
-from .decorators import login_required
-from .utils import active_currency_code, clean_line, clean_text, is_valid_email, log_activity, parse_int
+from .decorators import admin_required, login_required
+from .utils import (
+    active_currency_code,
+    clean_line,
+    clean_text,
+    currency_decimals,
+    is_valid_email,
+    log_activity,
+    parse_amount,
+    parse_int,
+)
 
 bp = Blueprint("clients", __name__, url_prefix="/clients")
 
@@ -180,3 +189,24 @@ def delete(client_id: int):
     db.commit()
     flash(f"Client « {client['name']} » supprimé.", "success")
     return redirect(url_for("clients.index"))
+
+
+@bp.post("/<int:client_id>/credit")
+@admin_required
+def credit(client_id: int):
+    db, cid = get_db(), g.company["id"]
+    raw = (request.form.get("credit_limit") or "").strip() or "0"
+    limit = parse_amount(raw, currency_decimals(active_currency_code()))
+    if limit is None:
+        flash("Plafond invalide.", "error")
+    else:
+        done = db.execute(
+            "UPDATE clients SET credit_limit = ?, reminders_off = ? WHERE id = ? AND company_id = ?",
+            (limit, 1 if request.form.get("reminders_off") else 0, client_id, cid),
+        )
+        if done.rowcount != 1:
+            abort(404)
+        log_activity(db, "modification", "client", client_id, "Plafond de crédit et relances mis à jour")
+        db.commit()
+        flash("Réglages enregistrés.", "success")
+    return redirect(url_for("clients.detail", client_id=client_id))

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from invite_helper import add_member  # noqa: E402
 from faktupro import create_app  # noqa: E402
 from faktupro.backups import (  # noqa: E402
     BACKUP_SUFFIX,
@@ -31,6 +32,8 @@ from faktupro.utils import password_problem  # noqa: E402
 
 
 class SecurityTestCase(unittest.TestCase):
+    add_member = add_member
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self._tmp.name, "test_security.sqlite")
@@ -489,7 +492,7 @@ class SecurityTestCase(unittest.TestCase):
         self.logout()
         self.app.config["IS_PRODUCTION"] = True
         try:
-            with mock.patch.dict(os.environ, {"SMTP_HOST": ""}):
+            with mock.patch.dict(os.environ, {"SMTP_HOST": "", "APP_URL": "https://app.faktupro.test"}):
                 resp = self.post("/mot-de-passe-oublie", {"email": "admin@faktupro.test"})
             self.assertEqual(resp.status_code, 200)
             outbox = self.query_one(
@@ -533,17 +536,7 @@ class SecurityTestCase(unittest.TestCase):
         self.assertNotIn("FOREIGN_SECRET", text)
 
         # Un agent n'a pas accès à l'export.
-        self.post(
-            "/admin/utilisateurs/nouveau",
-            {
-                "name": "Agent Simple",
-                "email": "agent@faktupro.test",
-                "role": "agent",
-                "is_active": "1",
-                "password": "AgentPass123",
-                "confirm_password": "AgentPass123",
-            },
-        )
+        self.add_member("agent@faktupro.test")
         self.logout()
         self.login("agent@faktupro.test", "AgentPass123")
         self.assertEqual(self.get("/admin/journal/export.csv").status_code, 403)

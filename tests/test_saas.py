@@ -7,15 +7,23 @@ import secrets
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import date, timedelta
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from faktupro import create_app  # noqa: E402
+from invite_helper import add_member  # noqa: E402
+from faktupro import create_app, invoices, reminders  # noqa: E402
+from faktupro.backups import create_backup  # noqa: E402
+from faktupro.emails import absolute_url  # noqa: E402
+from faktupro.db import get_db  # noqa: E402
+from faktupro.utils import PAYMENT_METHODS  # noqa: E402
+from tools.test_restauration import drill  # noqa: E402
 from faktupro.tokens import create_invitation  # noqa: E402
 
 
@@ -110,6 +118,8 @@ class SaaSTestCase(unittest.TestCase):
 
     def logout(self):
         return self.post("/logout")
+
+    add_member = add_member
 
     def company_id(self, name="Mon Entreprise"):
         row = self.query_one("SELECT id FROM companies WHERE name = ? ORDER BY id DESC", (name,))
@@ -347,31 +357,9 @@ class SaaSTestCase(unittest.TestCase):
         self.assertIn("ne permet pas les factures multidevises", resp.get_data(as_text=True))
 
         for index in range(2):
-            resp = self.post(
-                "/admin/utilisateurs/nouveau",
-                {
-                    "name": f"Agent {index}",
-                    "email": f"agent{index}@faktupro.test",
-                    "role": "agent",
-                    "is_active": "1",
-                    "password": "AgentPass123",
-                    "confirm_password": "AgentPass123",
-                },
-            )
+            resp = self.add_member(f"agent{index}@faktupro.test")
             self.assertEqual(resp.status_code, 200)
-            self.assertNotIn("Limite de la formule Starter", resp.get_data(as_text=True))
-
-        resp = self.post(
-            "/admin/utilisateurs/nouveau",
-            {
-                "name": "Agent Trop",
-                "email": "agent-trop@faktupro.test",
-                "role": "agent",
-                "is_active": "1",
-                "password": "AgentPass123",
-                "confirm_password": "AgentPass123",
-            },
-        )
+        resp = self.add_member("agent-trop@faktupro.test")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("Limite de la formule Starter", resp.get_data(as_text=True))
         self.assertIsNone(self.query_one("SELECT id FROM users WHERE email = 'agent-trop@faktupro.test'"))
@@ -425,17 +413,7 @@ class SaaSTestCase(unittest.TestCase):
 
     def test_platform_and_admin_permissions_for_agent(self):
         self.setup_admin()
-        resp = self.post(
-            "/admin/utilisateurs/nouveau",
-            {
-                "name": "Agent Simple",
-                "email": "agent@faktupro.test",
-                "role": "agent",
-                "is_active": "1",
-                "password": "AgentPass123",
-                "confirm_password": "AgentPass123",
-            },
-        )
+        resp = self.add_member("agent@faktupro.test")
         self.assertEqual(resp.status_code, 200)
         self.logout()
         self.login("agent@faktupro.test", "AgentPass123")
@@ -516,6 +494,216 @@ class SaaSTestCase(unittest.TestCase):
         self.assertEqual(remaining, 0)
         self.login("admin@faktupro.test", "NouveauPass123")
         self.assertEqual(self.get("/dashboard").status_code, 200)
+
+    def test_admin_cannot_change_member_account(self):
+        self.setup_admin()
+        self.add_member("membre@b.test", "MembrePass123", "Membre")
+        sql = "SELECT id, name, email, password_hash, is_active, session_epoch, role FROM users WHERE email = ?"
+        before = dict(self.query_one(sql, ("membre@b.test",)))
+        for active in ("1", ""):
+            self.post(f"/admin/utilisateurs/{before['id']}/modifier", {
+                "name": "Pirate", "email": "pirate@a.test", "role": "admin", "is_active": active,
+                "password": "Pirate123456", "confirm_password": "Pirate123456",
+            })
+        self.assertEqual(dict(self.query_one(sql, ("membre@b.test",))), before)
+
+    def test_disabled_member_stays_visible_and_can_be_reactivated(self):
+        self.setup_admin()
+        self.add_member("membre@b.test", "MembrePass123", "Membre")
+        user_id = self.query_one("SELECT id FROM users WHERE email = ?", ("membre@b.test",))["id"]
+        self.post(f"/admin/utilisateurs/{user_id}/modifier", {"role": "agent"})
+        page = self.get("/admin/utilisateurs").get_data(as_text=True)
+        self.assertIn("membre@b.test", page)
+        self.assertIn("Désactivé", page)
+        # Compte désactivé par l'ancienne gestion (flag global users.is_active = 0).
+        self.execute("UPDATE users SET is_active = 0 WHERE id = ?", (user_id,))
+        self.assertIn("Désactivé", self.get("/admin/utilisateurs").get_data(as_text=True))
+        self.post(f"/admin/utilisateurs/{user_id}/modifier", {"role": "agent", "is_active": "1"})
+        member = self.query_one("SELECT m.is_active AS m_active, u.is_active AS u_active "
+                                "FROM memberships m JOIN users u ON u.id = m.user_id WHERE u.id = ?", (user_id,))
+        self.assertEqual((member["m_active"], member["u_active"]), (1, 1))
+        guest = self.app.test_client()
+        guest.get("/login")
+        with guest.session_transaction() as sess:
+            token = sess.get("_csrf") or secrets.token_urlsafe(32)
+            sess["_csrf"] = token
+        resp = guest.post("/login", data={"csrf_token": token, "email": "membre@b.test",
+                                          "password": "MembrePass123"})
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(guest.get("/clients").status_code, 200)
+
+    # ------------------------------------------------------------------
+    # Envois simultanés, factures figées, restauration
+    # ------------------------------------------------------------------
+    def issued_invoice(self):
+        self.setup_admin()
+        client_id = self.create_client("Client Origine")
+        self.post("/produits/nouveau", {"name": "Routeur", "sku": "R1", "price": "1000", "cost": "500",
+                                        "stock": "10", "stock_alert": "1", "is_active": "1"})
+        product = self.query_one("SELECT id FROM products")
+        self.post("/factures/nouvelle", {
+            "client_id": client_id, "issue_date": self.today_iso, "due_date": self.due_iso,
+            "tax_rate": "0", "discount": "0", "currency_code": "XOF", "product_id": product["id"],
+            "description": "Routeur", "quantity": "4", "unit_price": "1000"})
+        invoice_id = self.query_one("SELECT id FROM invoices")["id"]
+        self.post(f"/factures/{invoice_id}/valider")
+        return invoice_id, client_id
+
+    def send_twice(self, path, data, hook_name, wrap):
+        clients = []
+        for _ in range(2):
+            client = self.app.test_client()
+            client.get("/login")
+            with client.session_transaction() as sess:
+                sess["_csrf"] = "jeton"
+            client.post("/login", data={"email": "admin@faktupro.test", "password": "AdminPass123",
+                                        "csrf_token": "jeton"})
+            with client.session_transaction() as sess:
+                sess["_csrf"] = "jeton"
+            clients.append(client)
+        barrier = threading.Barrier(2, timeout=10)
+        original = getattr(invoices, hook_name)
+        with mock.patch.object(invoices, hook_name, wrap(original, barrier)):
+            threads = [threading.Thread(target=c.post, args=(path,),
+                                        kwargs={"data": dict(data, csrf_token="jeton")}) for c in clients]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+    def test_simultaneous_payments_cannot_overpay(self):
+        invoice_id, _ = self.issued_invoice()
+
+        def wrap(original, barrier):
+            def parse(value):
+                barrier.wait()
+                return original(value)
+            return parse
+
+        self.send_twice(f"/factures/{invoice_id}/paiements",
+                        {"amount": "4000", "method": PAYMENT_METHODS[0], "paid_at": self.today_iso},
+                        "parse_date", wrap)
+        row = self.query_one("SELECT COUNT(*) AS n, SUM(amount) AS s FROM payments")
+        self.assertEqual((row["n"], row["s"]), (1, 4000))
+
+    def test_double_cancel_restores_stock_once(self):
+        invoice_id, _ = self.issued_invoice()
+
+        def wrap(original, barrier):
+            class Proxy:
+                def __init__(self, db):
+                    self.db = db
+
+                def execute(self, sql, *args):
+                    result = self.db.execute(sql, *args)
+                    if sql.startswith("SELECT product_id, SUM"):
+                        barrier.wait()
+                    return result
+
+                def __getattr__(self, name):
+                    return getattr(self.db, name)
+
+                def __enter__(self):
+                    return self.db.__enter__()
+
+                def __exit__(self, *exc):
+                    return self.db.__exit__(*exc)
+
+            return lambda: Proxy(original())
+
+        self.send_twice(f"/factures/{invoice_id}/annuler", {}, "get_db", wrap)
+        self.assertEqual(self.query_one("SELECT stock FROM products")["stock"], 10)
+
+    def test_issued_invoice_keeps_client_and_company(self):
+        invoice_id, client_id = self.issued_invoice()
+        self.post(f"/clients/{client_id}/modifier", {"name": "Nom Changé"})
+        self.execute("UPDATE settings SET value = 'Société Renommée' WHERE key = 'company_name'")
+        for path in (f"/factures/{invoice_id}", f"/factures/{invoice_id}/impression"):
+            self.assertIn("Client Origine", self.get(path).get_data(as_text=True))
+        printed = self.get(f"/factures/{invoice_id}/impression").get_data(as_text=True)
+        self.assertNotIn("Nom Changé", printed)
+        self.assertNotIn("Société Renommée", printed)
+
+    def test_backup_restore_drill(self):
+        self.issued_invoice()
+        key = "ab" * 32
+        self.app.config.update(BACKUP_ENCRYPTION_KEY=key, BACKUP_DIR=os.path.join(self._tmp.name, "b"))
+        with self.app.app_context():
+            backup = create_backup()
+        counts = drill(backup["path"], key=key)
+        self.assertEqual((counts["invoices"], counts["clients"]), (1, 1))
+        with mock.patch.dict(os.environ, {"BACKUP_ENCRYPTION_KEY": key}):
+            self.assertEqual(drill(backup["path"])["invoices"], 1)
+
+    def test_email_links_ignore_forged_host(self):
+        with mock.patch.dict(os.environ, {"APP_URL": "https://app.faktupro.test"}):
+            with self.app.test_request_context(base_url="http://pirate.test"):
+                link = absolute_url("auth.reset_password", token="abc")
+        self.assertTrue(link.startswith("https://app.faktupro.test/"))
+        self.assertNotIn("pirate.test", link)
+
+    def test_reminders_sent_once_and_stop(self):
+        invoice_id, client_id = self.issued_invoice()
+        self.execute("UPDATE clients SET email = 'c@x.test'")
+        self.post("/admin/relances", {"enabled": "1"})
+        due = date.fromisoformat(self.due_iso)
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=True) as send:
+            db = get_db()
+            self.assertEqual(reminders.run(db, due + timedelta(days=3)), 1)
+            self.assertEqual(reminders.run(db, due + timedelta(days=4)), 0)
+            self.post(f"/clients/{client_id}/credit", {"reminders_off": "1"})
+            self.assertEqual(reminders.run(db, due + timedelta(days=10)), 0)
+            self.assertEqual(send.call_count, 1)
+        self.assertEqual(self.client.post("/taches/relances").status_code, 403)
+
+    def test_reminders_schedule_retry_and_cron_secret(self):
+        self.assertEqual(reminders._step(-4), None)
+        self.assertEqual(reminders._step(-3), -3)
+        self.assertEqual(reminders._step(-1), -3)
+        self.assertEqual(reminders._step(0), None)
+        self.assertEqual(reminders._step(3), 3)
+        self.assertEqual(reminders._step(9), 3)
+        self.assertEqual(reminders._step(10), 10)
+
+        self.issued_invoice()
+        self.execute("UPDATE clients SET email = 'c@x.test'")
+        self.post("/admin/relances", {"enabled": "1"})
+        due = date.fromisoformat(self.due_iso)
+        with self.app.app_context(), mock.patch.object(
+            reminders, "send_email", side_effect=[False, True]
+        ) as send:
+            db = get_db()
+            self.assertEqual(reminders.run(db, due + timedelta(days=3)), 0)
+            self.assertEqual(reminders.run(db, due + timedelta(days=3)), 1)
+            self.assertEqual(send.call_count, 2)
+
+        self.logout()
+        with mock.patch.dict(os.environ, {"CRON_SECRET": "secret-test"}):
+            self.assertEqual(self.client.post("/taches/relances").status_code, 403)
+            self.assertEqual(
+                self.client.post("/taches/relances", headers={"X-Cron-Secret": "faux"}).status_code,
+                403,
+            )
+            with mock.patch.object(reminders, "send_email", return_value=True):
+                ok = self.client.post("/taches/relances", headers={"X-Cron-Secret": "secret-test"})
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.get_json(), {"envoyes": 0})
+
+    def test_credit_limit_blocks_agent_not_admin(self):
+        _, client_id = self.issued_invoice()
+        self.post(f"/clients/{client_id}/credit", {"credit_limit": "5000"})
+        self.post("/factures/nouvelle", {"client_id": client_id, "issue_date": self.today_iso,
+                  "due_date": self.due_iso, "tax_rate": "0", "discount": "0", "currency_code": "XOF",
+                  "description": "Câble", "quantity": "1", "unit_price": "2000"})
+        new = self.query_one("SELECT MAX(id) AS i FROM invoices")["i"]
+        self.add_member("agent@faktupro.test")
+        self.logout()
+        self.login("agent@faktupro.test", "AgentPass123")
+        self.assertIn("Plafond", self.post(f"/factures/{new}/valider").get_data(as_text=True))
+        self.logout()
+        self.login()
+        self.post(f"/factures/{new}/valider")
+        self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (new,))["status"], "sent")
 
 
 if __name__ == "__main__":

@@ -65,6 +65,8 @@ Les quotas sont vérifiés côté serveur à chaque création (utilisateurs, cli
 - Cycle de vie : **brouillon** → **envoyée** (décrémente le stock) → **partiellement payée** / **payée** → **annulée** (restaure le stock, si aucun paiement).
 - Devise de la facture, taux de change vers la devise de base, montants en unités mineures et décimales adaptées (XOF 0, EUR/USD 2, TND 3…).
 - Impression A4 avec montant en lettres dans la devise de la facture, mentions NINEA / RCCM / bancaires et pied de page personnalisable.
+- Relances automatiques par e-mail (3 jours avant l'échéance, puis 3 et 10 jours après), activables par entreprise, avec désactivation par client et plafond de crédit paramétrable.
+- Factures émises figées (copie du client et des mentions de l'entreprise au moment de la validation).
 
 ### Clients et produits
 - Fiche client complète, recherche, historique des factures et chiffre d'affaires.
@@ -149,6 +151,7 @@ Le fichier `.env` (ignoré par Git) est chargé automatiquement au démarrage.
 | `MAIL_FROM` | Expéditeur des e-mails | `no-reply@faktupro.africa` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Serveur SMTP | vide |
 | `SMTP_SSL`, `SMTP_STARTTLS` | Sécurité de la connexion SMTP | `0`, `1` |
+| `CRON_SECRET` | Secret attendu dans l'en-tête `X-Cron-Secret` de `POST /taches/relances` | vide (route désactivée) |
 | `PAYMENT_PROVIDER` | `manual`, `flutterwave`, `paystack` ou `cinetpay` | `manual` |
 | `FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_WEBHOOK_HASH` | Clés Flutterwave | vide |
 | `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCY` | Clés Paystack | vide, `XOF` |

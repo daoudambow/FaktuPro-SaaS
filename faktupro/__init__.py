@@ -162,6 +162,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .products import bp as products_bp
     from .reports import bp as reports_bp
 
+    from .reminders import bp as reminders_bp
+
+    app.register_blueprint(reminders_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(companies_bp)
     app.register_blueprint(invitations_bp)
@@ -198,7 +201,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         return token
 
     def _csrf_exempt(endpoint: str | None) -> bool:
-        return bool(endpoint and endpoint.startswith("billing.webhook"))
+        return bool(endpoint and (endpoint.startswith("billing.webhook") or endpoint == "reminders.trigger"))
 
     def _subscription_exempt(endpoint: str | None) -> bool:
         if not endpoint:

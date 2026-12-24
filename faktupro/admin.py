@@ -8,13 +8,14 @@ import re
 import secrets
 from pathlib import Path
 
-from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, session, url_for
-from werkzeug.security import generate_password_hash
+from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 
 from .billing import quota_problem
 from .currency import CURRENCIES, parse_exchange_rate
 from .db import get_db
 from .decorators import admin_required
+from .emails import app_base_url, send_email
+from .tokens import create_invitation
 from .tenancy import company_users
 from .utils import (
     PAYMENT_METHODS,
@@ -27,7 +28,6 @@ from .utils import (
     log_activity,
     parse_int,
     parse_tax_rate,
-    password_problem,
     save_settings,
 )
 
@@ -97,54 +97,61 @@ def users():
 @bp.route("/utilisateurs/nouveau", methods=["GET", "POST"])
 @admin_required
 def user_create():
-    data = {"name": "", "email": "", "role": "agent", "is_active": 1}
+    """Invite un membre : la personne choisit elle-même son mot de passe."""
+    data = {"email": "", "role": "agent"}
     errors: dict = {}
     if request.method == "POST":
         data = {
-            "name": clean_line(request.form.get("name"), 120),
             "email": clean_line(request.form.get("email"), 160).lower(),
             "role": request.form.get("role", "agent"),
-            "is_active": 1 if request.form.get("is_active") else 0,
         }
-        password = request.form.get("password") or ""
-        confirm = request.form.get("confirm_password") or ""
-        if data["role"] not in ROLE_LABELS:
-            errors["role"] = "Rôle invalide."
-        if not data["name"]:
-            errors["name"] = "Le nom complet est obligatoire."
-        if not is_valid_email(data["email"]):
-            errors["email"] = "Adresse e-mail invalide."
-        problem = password_problem(password)
-        if problem:
-            errors["password"] = problem
-        elif password != confirm:
-            errors["confirm_password"] = "Les deux mots de passe ne correspondent pas."
-
         db = get_db()
         cid = g.company["id"]
-        if "email" not in errors:
-            dup = db.execute("SELECT id FROM users WHERE LOWER(email) = ?", (data["email"],)).fetchone()
-            if dup:
-                errors["email"] = "Cette adresse e-mail est déjà utilisée."
+        if data["role"] not in ROLE_LABELS:
+            errors["role"] = "Rôle invalide."
+        if not is_valid_email(data["email"]):
+            errors["email"] = "Adresse e-mail invalide."
+        elif db.execute(
+            "SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id "
+            "WHERE m.company_id = ? AND LOWER(u.email) = ?",
+            (cid, data["email"]),
+        ).fetchone():
+            errors["email"] = "Cette personne est déjà membre : modifiez son accès dans la liste."
         if not errors:
             quota = quota_problem(db, cid, "users", 1)
             if quota:
                 errors["quota"] = quota
         if not errors:
-            cur = db.execute(
-                "INSERT INTO users (name, email, password_hash, role, is_active, email_verified_at, last_company_id) "
-                "VALUES (?, ?, ?, ?, ?, datetime('now'), ?)",
-                (data["name"], data["email"], generate_password_hash(password), data["role"], data["is_active"], cid),
-            )
-            user_id = cur.lastrowid
             db.execute(
-                "INSERT INTO memberships (company_id, user_id, role, is_active) VALUES (?, ?, ?, ?)",
-                (cid, user_id, data["role"], data["is_active"]),
+                "DELETE FROM invitations WHERE company_id = ? AND email = ? AND accepted_at IS NULL",
+                (cid, data["email"]),
             )
-            log_activity(db, "creation", "utilisateur", user_id, f"{data['name']} ({data['role']})")
-            db.commit()
-            flash(f"Utilisateur « {data['name']} » créé.", "success")
-            return redirect(url_for("admin.users"))
+            token = create_invitation(db, cid, data["email"], data["role"], g.user["id"])
+            log_activity(db, "invitation", "utilisateur", None, f"Invitation envoyée à {data['email']}")
+            try:
+                link = app_base_url() + url_for("invitations.accept", token=token)
+            except RuntimeError:
+                db.rollback()
+                errors["email"] = "Adresse publique de l'application (APP_URL) non configurée : invitation non créée."
+            else:
+                db.commit()
+                sent = send_email(
+                    data["email"],
+                    f"Invitation à rejoindre {g.company['name']} sur FaktuPro",
+                    f"Bonjour,\n\nVous êtes invité(e) à rejoindre {g.company['name']} :\n{link}\n\n"
+                    "Ce lien expire dans 72 heures.",
+                )
+                if not sent and current_app.config.get("IS_PRODUCTION"):
+                    # Le lien n'est jamais montré à l'administrateur.
+                    db.execute(
+                        "DELETE FROM invitations WHERE company_id = ? AND email = ? AND accepted_at IS NULL",
+                        (cid, data["email"]),
+                    )
+                    db.commit()
+                    errors["email"] = "L'e-mail n'a pas pu être envoyé. Vérifiez la configuration SMTP."
+                else:
+                    flash(f"Invitation envoyée à {data['email']}.", "success")
+                    return redirect(url_for("admin.users"))
     return render_template("admin/user_form.html", data=data, errors=errors, user=None, roles=ROLE_LABELS)
 
 
@@ -174,27 +181,17 @@ def user_edit(user_id: int):
     }
     errors: dict = {}
     if request.method == "POST":
+        # Le compte (nom, e-mail, mot de passe) appartient à la personne, qui peut
+        # être membre d'autres entreprises : seule l'adhésion est modifiable ici.
         data = {
-            "name": clean_line(request.form.get("name"), 120),
-            "email": clean_line(request.form.get("email"), 160).lower(),
+            "name": user["name"],
+            "email": user["email"],
             "role": request.form.get("role", "agent"),
             "is_active": 1 if request.form.get("is_active") else 0,
         }
-        new_password = request.form.get("password") or ""
-        confirm = request.form.get("confirm_password") or ""
 
         if data["role"] not in ROLE_LABELS:
             errors["role"] = "Rôle invalide."
-        if not data["name"]:
-            errors["name"] = "Le nom complet est obligatoire."
-        if not is_valid_email(data["email"]):
-            errors["email"] = "Adresse e-mail invalide."
-        if "email" not in errors:
-            dup = db.execute(
-                "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?", (data["email"], user_id)
-            ).fetchone()
-            if dup:
-                errors["email"] = "Cette adresse e-mail est déjà utilisée."
 
         is_self = user_id == g.user["id"]
         if is_self and (data["role"] != "admin" or not data["is_active"]):
@@ -210,42 +207,14 @@ def user_edit(user_id: int):
             if other_admins == 0:
                 errors["role"] = "Impossible : il doit rester au moins un administrateur actif."
 
-        if new_password:
-            problem = password_problem(new_password)
-            if problem:
-                errors["password"] = problem
-            elif new_password != confirm:
-                errors["confirm_password"] = "Les deux mots de passe ne correspondent pas."
-
         if not errors:
-            epoch = int(user["session_epoch"])
-            params: list = [data["name"], data["email"], data["role"], data["is_active"]]
-            if new_password:
-                epoch += 1
-                params.extend([generate_password_hash(new_password), epoch])
-                sql = (
-                    "UPDATE users SET name = ?, email = ?, role = ?, is_active = ?, "
-                    "password_hash = ?, session_epoch = ? WHERE id = ?"
-                )
-            else:
-                invalidate = (not data["is_active"]) and user["is_active"] == 1
-                if invalidate:
-                    epoch += 1
-                    params.append(epoch)
-                    sql = (
-                        "UPDATE users SET name = ?, email = ?, role = ?, is_active = ?, "
-                        "session_epoch = ? WHERE id = ?"
-                    )
-                else:
-                    sql = "UPDATE users SET name = ?, email = ?, role = ?, is_active = ? WHERE id = ?"
-            params.append(user_id)
-            db.execute(sql, params)
             db.execute(
                 "UPDATE memberships SET role = ?, is_active = ? WHERE company_id = ? AND user_id = ?",
                 (data["role"], data["is_active"], cid, user_id),
             )
-            if is_self and new_password:
-                session["session_epoch"] = epoch
+            if data["is_active"] and not user["user_active"]:
+                # Réactive aussi les comptes désactivés par l'ancienne gestion (flag global).
+                db.execute("UPDATE users SET is_active = 1 WHERE id = ?", (user_id,))
             log_activity(
                 db, "modification", "utilisateur", user_id,
                 f"{data['name']} — rôle {data['role']} — {'actif' if data['is_active'] else 'désactivé'}",
@@ -513,3 +482,19 @@ def currency_delete(code: str):
     db.commit()
     flash(f"Devise {code} retirée des devises autorisées.", "success")
     return redirect(url_for("admin.settings") + "#devises")
+
+
+@bp.post("/relances")
+@admin_required
+def toggle_reminders():
+    db = get_db()
+    value = "1" if request.form.get("enabled") else "0"
+    db.execute(
+        "INSERT INTO settings (company_id, key, value) VALUES (?, 'reminders_enabled', ?) "
+        "ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value",
+        (g.company["id"], value),
+    )
+    log_activity(db, "modification", "parametres", None, f"Relances automatiques : {value}")
+    db.commit()
+    flash("Relances automatiques " + ("activées." if value == "1" else "désactivées."), "success")
+    return redirect(url_for("admin.settings"))

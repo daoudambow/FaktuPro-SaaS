@@ -287,4 +287,11 @@
   <p class="hint card-hint">Toutes les devises disponibles sont déjà activées pour cette entreprise.</p>
   {% endif %}
 </section>
+<form method="post" action="{{ url_for('admin.toggle_reminders') }}" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h2>Relances automatiques</h2>
+  <p>E-mail au client 3 jours avant l'échéance, puis 3 et 10 jours après.</p>
+  <label class="checkbox"><input type="checkbox" name="enabled" value="1" {{ 'checked' if app_settings.reminders_enabled == '1' }}> Activer les relances</label>
+  <button class="btn btn-primary">Enregistrer</button>
+</form>
 {% endblock %}

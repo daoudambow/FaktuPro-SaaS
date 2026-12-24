@@ -18,11 +18,14 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from invite_helper import add_member  # noqa: E402
 from faktupro import create_app  # noqa: E402
 from faktupro.utils import amount_to_words_fr  # noqa: E402
 
 
 class FaktuProTestCase(unittest.TestCase):
+    add_member = add_member
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self._tmp.name, "test_faktupro.sqlite")
@@ -779,17 +782,7 @@ class AdminTests(FaktuProTestCase):
         self.admin_id = self.user_id()
 
     def create_agent(self, name="Agent Un", email="agent@faktupro.test", password="AgentPass123"):
-        resp = self.post(
-            "/admin/utilisateurs/nouveau",
-            {
-                "name": name,
-                "email": email,
-                "role": "agent",
-                "is_active": "1",
-                "password": password,
-                "confirm_password": password,
-            },
-        )
+        resp = self.add_member(email, password, name)
         self.assertEqual(resp.status_code, 200)
         row = self.query_one("SELECT id, role FROM users WHERE email = ?", (email,))
         self.assertIsNotNone(row)
@@ -799,7 +792,7 @@ class AdminTests(FaktuProTestCase):
     def test_admin_pages_render(self):
         for path, needle in [
             ("/admin/utilisateurs", "Utilisateurs"),
-            ("/admin/utilisateurs/nouveau", "Nouvel utilisateur"),
+            ("/admin/utilisateurs/nouveau", "Inviter un membre"),
             ("/admin/journal", "Journal d'activité"),
             ("/admin/parametres", "Paramètres"),
         ]:
@@ -834,13 +827,15 @@ class AdminTests(FaktuProTestCase):
         )
         self.assertEqual(resp.status_code, 200)
         row = self.query_one("SELECT name, is_active FROM users WHERE id = ?", (agent_id,))
-        self.assertEqual(row["name"], "Agent Modifié")
-        self.assertEqual(row["is_active"], 0)
+        self.assertNotEqual(row["name"], "Agent Modifié")
+        self.assertEqual(row["is_active"], 1)
+        member = self.query_one("SELECT is_active FROM memberships WHERE user_id = ?", (agent_id,))
+        self.assertEqual(member["is_active"], 0)
 
-        # L'agent désactivé ne peut plus se connecter
+        # L'agent retiré n'accède plus aux données de l'entreprise
         self.logout()
-        resp = self.login("agent@faktupro.test", "AgentPass123")
-        self.assertIn("incorrect", resp.get_data(as_text=True))
+        self.login("agent@faktupro.test", "AgentPass123")
+        self.assertEqual(self.client.get("/clients").status_code, 302)
 
     def test_admin_cannot_demote_or_disable_self(self):
         resp = self.post(
@@ -872,9 +867,7 @@ class AdminTests(FaktuProTestCase):
         )
         html = resp.get_data(as_text=True)
         self.assertIn("Rôle invalide", html)
-        self.assertIn("obligatoire", html)
-        self.assertIn("déjà utilisée", html)
-        self.assertIn("au moins 12 caractères", html)
+        self.assertIn("déjà membre", html)
         self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM users")["n"], 1)
 
     def test_settings_update_and_invoice_defaults(self):

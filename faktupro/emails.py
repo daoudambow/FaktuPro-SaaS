@@ -12,9 +12,12 @@ from .db import get_db
 
 
 def app_base_url() -> str:
-    configured = (os.environ.get("APP_URL") or "").strip().rstrip("/")
+    """Adresse publique fixée par la configuration, jamais par la requête en production."""
+    configured = (os.environ.get("APP_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
     if configured:
         return configured
+    if current_app.config.get("IS_PRODUCTION"):
+        raise RuntimeError("APP_URL est obligatoire en production.")
     if has_request_context():
         return request.url_root.rstrip("/")
     return "http://localhost:5000"
@@ -73,6 +76,4 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
 
 
 def absolute_url(endpoint: str, **values) -> str:
-    if has_request_context():
-        return request.url_root.rstrip("/") + url_for(endpoint, **values)
     return app_base_url() + url_for(endpoint, **values)

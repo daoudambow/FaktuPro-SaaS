@@ -28,6 +28,7 @@ PG_TABLES = [
     "auth_tokens", "invitations", "login_attempts", "email_outbox",
     "schema_migrations", "user_sessions", "user_backup_codes", "totp_pending",
     "branding_files",
+    "reminders",
 ]
 PG_TABLES_WITH_ID = [
     t for t in PG_TABLES
@@ -64,6 +65,8 @@ def _pg_dump_payload(dsn: str) -> bytes:
 
     tables: dict[str, dict] = {}
     with psycopg.connect(dsn, connect_timeout=20, prepare_threshold=None) as conn:
+        # Toutes les tables sont lues sur le même instantané.
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         with conn.cursor() as cur:
             for table in PG_TABLES:
                 cur.execute(f'SELECT * FROM "{table}"')
@@ -98,14 +101,17 @@ def _pg_restore_payload(dsn: str, payload: dict) -> None:
     import psycopg
 
     tables = payload["tables"]
-    ordered = [t for t in PG_TABLES if t in tables]
+    ordered = list(PG_TABLES)
     with psycopg.connect(dsn, connect_timeout=20, prepare_threshold=None) as conn:
         with conn.cursor() as cur:
+            # Vider aussi les tables absentes d'une sauvegarde ancienne (ex. reminders).
             cur.execute(
                 "TRUNCATE " + ", ".join(f'"{t}"' for t in ordered) + " RESTART IDENTITY CASCADE"
             )
             for table in ordered:
-                info = tables[table]
+                info = tables.get(table)
+                if not info:
+                    continue
                 columns = info.get("columns") or []
                 rows = info.get("rows") or []
                 if not columns:
