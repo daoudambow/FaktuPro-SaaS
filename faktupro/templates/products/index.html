@@ -92,9 +92,9 @@
           <td class="actions-col">
             <div class="row-actions">
               <a class="btn btn-ghost btn-sm" href="{{ url_for('products.edit', product_id=p.id) }}">{{ icon('edit', 15) }} Modifier</a>
-              <form method="post" action="{{ url_for('products.delete', product_id=p.id) }}" data-confirm="Supprimer « {{ p.name }} » du catalogue ? Cette action est définitive.">
+              <form method="post" action="{{ url_for('products.delete', product_id=p.id) }}" data-confirm="Supprimer « {{ p.name }} » du catalogue ? Cette action est définitive." data-confirm-variant="danger" data-confirm-ok="Supprimer">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer">{{ icon('trash', 15) }}</button>
+                <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer" aria-label="Supprimer {{ p.name }}">{{ icon('trash', 15) }}</button>
               </form>
             </div>
           </td>

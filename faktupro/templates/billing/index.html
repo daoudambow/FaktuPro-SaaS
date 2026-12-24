@@ -57,7 +57,7 @@
         <button type="submit" class="btn btn-primary">{{ icon('check-circle', 16) }} Réactiver le renouvellement</button>
       </form>
       {% elif state.status in ('active', 'trialing') %}
-      <form method="post" action="{{ url_for('billing.cancel') }}" data-confirm="Demander l'annulation de l'abonnement à la fin de la période en cours ?">
+      <form method="post" action="{{ url_for('billing.cancel') }}" data-confirm="Demander l'annulation de l'abonnement à la fin de la période en cours ?" data-confirm-variant="danger" data-confirm-ok="Ne pas renouveler">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Ne pas renouveler</button>
       </form>

@@ -106,7 +106,7 @@
         <h3>Supprimer ce client</h3>
         <p class="muted small">La suppression est définitive et impossible si des factures sont associées.</p>
       </div>
-      <form method="post" action="{{ url_for('clients.delete', client_id=client.id) }}" data-confirm="Supprimer définitivement le client « {{ client.name }} » ?">
+      <form method="post" action="{{ url_for('clients.delete', client_id=client.id) }}" data-confirm="Supprimer définitivement le client « {{ client.name }} » ?" data-confirm-variant="danger" data-confirm-ok="Supprimer">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-danger-ghost">{{ icon('trash', 16) }} Supprimer le client</button>
       </form>

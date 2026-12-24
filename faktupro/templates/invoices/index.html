@@ -73,7 +73,7 @@
           <td class="actions-col">
             <div class="row-actions">
               <a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ icon('eye', 15) }} Voir</a>
-              <a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.print_view', invoice_id=inv.id) }}" target="_blank" rel="noopener" title="Imprimer la facture">{{ icon('print', 15) }}</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('invoices.print_view', invoice_id=inv.id) }}" target="_blank" rel="noopener" title="Imprimer la facture" aria-label="Imprimer la facture {{ inv.number }}">{{ icon('print', 15) }}</a>
             </div>
           </td>
         </tr>

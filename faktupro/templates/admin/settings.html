@@ -239,7 +239,7 @@
           </td>
           <td class="actions-col">
             {% if cur.code != base_currency %}
-            <form method="post" action="{{ url_for('admin.currency_delete', code=cur.code) }}" data-confirm="Retirer la devise {{ cur.code }} des devises autorisées ?">
+            <form method="post" action="{{ url_for('admin.currency_delete', code=cur.code) }}" data-confirm="Retirer la devise {{ cur.code }} des devises autorisées ?" data-confirm-variant="danger" data-confirm-ok="Retirer">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button type="submit" class="btn btn-danger-ghost btn-sm">{{ icon('trash', 15) }} Retirer</button>
             </form>

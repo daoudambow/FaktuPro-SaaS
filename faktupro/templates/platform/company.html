@@ -28,7 +28,7 @@
     </dl>
     {% if g.user.role == 'admin' %}
     <div class="subscription-actions">
-      <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="{{ 'Désactiver' if company.is_active else 'Activer' }} l'entreprise {{ company.name }} ?">
+      <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="{{ 'Désactiver' if company.is_active else 'Activer' }} l'entreprise {{ company.name }} ?" data-confirm-variant="{{ 'danger' if company.is_active else 'primary' }}" data-confirm-ok="{{ 'Désactiver' if company.is_active else 'Activer' }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="toggle_company">
         <button type="submit" class="btn {{ 'btn-danger-ghost' if company.is_active else 'btn-secondary' }}">{{ icon('building', 16) }} {{ 'Désactiver l\'entreprise' if company.is_active else 'Activer l\'entreprise' }}</button>
@@ -122,7 +122,7 @@
       <div class="platform-action-form">
         <h3>Statut de l'abonnement</h3>
         <div class="action-buttons">
-          <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="Suspendre l'abonnement de {{ company.name }} ?">
+          <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="Suspendre l'abonnement de {{ company.name }} ?" data-confirm-variant="danger" data-confirm-ok="Suspendre">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="action" value="suspend">
             <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Suspendre</button>
@@ -234,7 +234,7 @@
           <td class="nowrap">{{ tx.paid_at|datetimefr if tx.paid_at else '—' }}</td>
           <td class="actions-col">
             {% if tx.status == 'pending' %}
-            <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="Valider le paiement {{ tx.reference }} et activer l'abonnement ?">
+            <form method="post" action="{{ url_for('platform.company_action', company_id=company.id) }}" data-confirm="Valider le paiement {{ tx.reference }} et activer l'abonnement ?" data-confirm-ok="Valider">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="action" value="validate_transaction">
               <input type="hidden" name="transaction_id" value="{{ tx.id }}">

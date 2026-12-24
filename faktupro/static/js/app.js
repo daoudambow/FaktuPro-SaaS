@@ -52,35 +52,363 @@
   }
 
   /* ------------------------------------------------------------------------
-     Confirmations avant envoi de formulaire
+     Confirmations accessibles (sans window.confirm) et retours d'envoi
      ------------------------------------------------------------------------ */
-  function initConfirmations() {
-    document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-      form.addEventListener("submit", function (event) {
-        var message = form.getAttribute("data-confirm") || "Confirmer cette action ?";
-        if (!window.confirm(message)) {
+  var confirmState = null;
+  var pendingButtons = [];
+
+  function ensureConfirmDialog() {
+    if (confirmState) {
+      return confirmState;
+    }
+    var overlay = document.createElement("div");
+    overlay.className = "confirm-overlay";
+    overlay.hidden = true;
+    overlay.innerHTML =
+      '<div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="fp-confirm-title" aria-describedby="fp-confirm-message" tabindex="-1">' +
+        '<div class="confirm-head">' +
+          '<span class="confirm-icon" data-confirm-icon aria-hidden="true">' +
+            '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.8 19h18.4L12 3z"/><path d="M12 9v4.5"/><path d="M12 17h.01"/></svg>' +
+          '</span>' +
+          '<h2 id="fp-confirm-title" data-confirm-title></h2>' +
+        '</div>' +
+        '<p class="confirm-message" id="fp-confirm-message" data-confirm-message></p>' +
+        '<div class="confirm-actions">' +
+          '<button type="button" class="btn btn-secondary" data-confirm-cancel>Annuler</button>' +
+          '<button type="button" class="btn btn-primary" data-confirm-ok-button>Confirmer</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(overlay);
+
+    confirmState = {
+      overlay: overlay,
+      dialog: overlay.querySelector(".confirm-dialog"),
+      title: overlay.querySelector("[data-confirm-title]"),
+      message: overlay.querySelector("[data-confirm-message]"),
+      cancel: overlay.querySelector("[data-confirm-cancel]"),
+      ok: overlay.querySelector("[data-confirm-ok-button]"),
+      icon: overlay.querySelector("[data-confirm-icon]"),
+      form: null,
+      submitter: null,
+      lastFocus: null
+    };
+
+    confirmState.cancel.addEventListener("click", function () {
+      closeConfirm(false);
+    });
+    confirmState.ok.addEventListener("click", function () {
+      closeConfirm(true);
+    });
+    overlay.addEventListener("mousedown", function (event) {
+      if (event.target === overlay) {
+        closeConfirm(false);
+      }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (!confirmState.overlay.hidden) {
+        if (event.key === "Escape") {
           event.preventDefault();
+          closeConfirm(false);
+        } else if (event.key === "Tab") {
+          trapConfirmFocus(event);
         }
-      });
+      }
+    });
+    return confirmState;
+  }
+
+  function trapConfirmFocus(event) {
+    if (!confirmState) {
+      return;
+    }
+    var focusables = confirmState.dialog.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+    var list = [];
+    focusables.forEach(function (el) {
+      if (!el.disabled && el.offsetParent !== null) {
+        list.push(el);
+      }
+    });
+    if (!list.length) {
+      event.preventDefault();
+      confirmState.dialog.focus();
+      return;
+    }
+    var first = list[0];
+    var last = list[list.length - 1];
+    var active = document.activeElement;
+    if (!confirmState.dialog.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    } else if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function openConfirm(form, submitter) {
+    var state = ensureConfirmDialog();
+    if (!state.overlay.hidden) {
+      return;
+    }
+    state.form = form;
+    state.submitter = submitter || null;
+    state.lastFocus = document.activeElement;
+    state.title.textContent = form.getAttribute("data-confirm-title") || "Confirmation";
+    state.message.textContent = form.getAttribute("data-confirm") || "Confirmer cette action ?";
+    state.ok.textContent = form.getAttribute("data-confirm-ok") || "Confirmer";
+    var danger = form.getAttribute("data-confirm-variant") === "danger";
+    state.ok.className = "btn " + (danger ? "btn-danger" : "btn-primary");
+    state.icon.classList.toggle("confirm-icon-info", !danger);
+    state.icon.classList.toggle("confirm-icon-danger", danger);
+    state.overlay.hidden = false;
+    document.body.classList.add("confirm-open");
+    state.cancel.focus();
+  }
+
+  function closeConfirm(confirmed) {
+    if (!confirmState || confirmState.overlay.hidden) {
+      return;
+    }
+    var form = confirmState.form;
+    var submitter = confirmState.submitter;
+    var lastFocus = confirmState.lastFocus;
+    confirmState.overlay.hidden = true;
+    document.body.classList.remove("confirm-open");
+    confirmState.form = null;
+    confirmState.submitter = null;
+    confirmState.lastFocus = null;
+
+    if (confirmed && form) {
+      form.dataset.confirmed = "1";
+      if (typeof form.requestSubmit === "function") {
+        try {
+          if (submitter && form.contains(submitter)) {
+            form.requestSubmit(submitter);
+          } else {
+            form.requestSubmit();
+          }
+        } catch (err) {
+          applyPendingState(form, submitter);
+          form.submit();
+        }
+      } else {
+        applyPendingState(form, submitter);
+        form.submit();
+      }
+      window.setTimeout(function () {
+        delete form.dataset.confirmed;
+      }, 0);
+    } else if (lastFocus && typeof lastFocus.focus === "function") {
+      lastFocus.focus();
+    }
+  }
+
+  function findSubmitButton(form, submitter) {
+    if (submitter && (submitter.tagName === "BUTTON" || submitter.tagName === "INPUT")) {
+      return submitter;
+    }
+    var active = document.activeElement;
+    if (active && form.contains(active) &&
+        (active.tagName === "BUTTON" || (active.tagName === "INPUT" && (active.type === "submit" || active.type === "image")))) {
+      return active;
+    }
+    return form.querySelector('button[type="submit"]:not(:disabled), button:not([type]):not(:disabled), input[type="submit"]:not(:disabled), input[type="image"]:not(:disabled)');
+  }
+
+  function setButtonPending(button) {
+    if (!button || button._fpPending) {
+      return;
+    }
+    var record = {
+      button: button,
+      mode: "prepend",
+      nodes: [],
+      spinner: null,
+      value: null,
+      wasDisabled: button.disabled
+    };
+    button._fpPending = record;
+    if (button.tagName === "INPUT") {
+      record.mode = "input";
+      record.value = button.value;
+      button.value = "Veuillez patienter…";
+    } else {
+      var spinner = document.createElement("span");
+      spinner.className = "btn-spinner";
+      spinner.setAttribute("aria-hidden", "true");
+      record.spinner = spinner;
+      var showLabel = button.classList.contains("btn") &&
+        !button.classList.contains("btn-sm") &&
+        !button.classList.contains("icon-btn");
+      var hasText = button.textContent.trim() !== "";
+      var replaceContent = showLabel || button.classList.contains("icon-btn") || !hasText;
+      if (replaceContent) {
+        record.mode = "replace";
+        while (button.firstChild) {
+          record.nodes.push(button.firstChild);
+          button.removeChild(button.firstChild);
+        }
+        button.appendChild(spinner);
+        if (showLabel) {
+          var label = document.createElement("span");
+          label.textContent = "Veuillez patienter…";
+          button.appendChild(label);
+        }
+      } else {
+        button.insertBefore(spinner, button.firstChild);
+      }
+    }
+    button.disabled = true;
+    button.classList.add("is-pending");
+    button.setAttribute("aria-busy", "true");
+    pendingButtons.push(record);
+  }
+
+  function applyPendingState(form, submitter) {
+    form.classList.add("is-submitting");
+    form.setAttribute("aria-busy", "true");
+    setButtonPending(findSubmitButton(form, submitter));
+  }
+
+  function restorePendingState() {
+    pendingButtons.forEach(function (record) {
+      var button = record.button;
+      if (!button) {
+        return;
+      }
+      if (record.mode === "input") {
+        button.value = record.value;
+      } else if (record.mode === "replace") {
+        while (button.firstChild) {
+          button.removeChild(button.firstChild);
+        }
+        record.nodes.forEach(function (node) {
+          button.appendChild(node);
+        });
+      } else if (record.spinner && record.spinner.parentNode) {
+        record.spinner.remove();
+      }
+      button.disabled = record.wasDisabled;
+      button.classList.remove("is-pending");
+      button.removeAttribute("aria-busy");
+      delete button._fpPending;
+    });
+    pendingButtons = [];
+    document.querySelectorAll("form.is-submitting").forEach(function (form) {
+      form.classList.remove("is-submitting");
+      form.removeAttribute("aria-busy");
+      delete form.dataset.submitting;
+      delete form.dataset.confirmed;
     });
   }
 
+  function initForms() {
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || form.tagName !== "FORM") {
+        return;
+      }
+      var method = (form.getAttribute("method") || "get").toLowerCase();
+      if (method !== "post" || event.defaultPrevented) {
+        return;
+      }
+      if (form.dataset.submitting === "1") {
+        event.preventDefault();
+        return;
+      }
+      if (form.hasAttribute("data-confirm") && form.dataset.confirmed !== "1") {
+        event.preventDefault();
+        openConfirm(form, event.submitter || null);
+        return;
+      }
+      form.dataset.submitting = "1";
+      applyPendingState(form, event.submitter || null);
+    });
+    window.addEventListener("pageshow", restorePendingState);
+  }
+
   /* ------------------------------------------------------------------------
-     Notifications : fermeture
+     Notifications : fermeture et disparition automatique (5 secondes)
      ------------------------------------------------------------------------ */
-  function initDismiss() {
-    document.querySelectorAll("[data-dismiss]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var alert = btn.closest(".alert");
-        if (!alert) {
+  function removeAlert(alert) {
+    if (!alert || !alert.parentElement) {
+      return;
+    }
+    var container = alert.parentElement;
+    alert.remove();
+    if (container.classList.contains("flashes") && !container.children.length) {
+      container.remove();
+    }
+  }
+
+  function hideAlert(alert) {
+    if (!alert || !alert.isConnected || alert.classList.contains("is-leaving")) {
+      return;
+    }
+    alert.classList.add("is-leaving");
+    window.setTimeout(function () {
+      removeAlert(alert);
+    }, 260);
+  }
+
+  function initFlashes() {
+    document.querySelectorAll(".flashes .alert").forEach(function (alert) {
+      var closeBtn = alert.querySelector("[data-dismiss]");
+      var remaining = 5000;
+      var startedAt = 0;
+      var timer = null;
+
+      function clearTimer() {
+        if (timer) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      }
+
+      function schedule() {
+        clearTimer();
+        startedAt = Date.now();
+        timer = window.setTimeout(function () {
+          timer = null;
+          hideAlert(alert);
+        }, remaining);
+      }
+
+      function pause() {
+        if (!timer) {
           return;
         }
-        var container = alert.parentElement;
-        alert.remove();
-        if (container && container.classList.contains("flashes") && !container.children.length) {
-          container.remove();
+        clearTimer();
+        remaining -= (Date.now() - startedAt);
+        if (remaining < 0) {
+          remaining = 0;
+        }
+      }
+
+      function resume() {
+        if (remaining > 0) {
+          schedule();
+        }
+      }
+
+      if (closeBtn) {
+        closeBtn.addEventListener("click", function () {
+          clearTimer();
+          hideAlert(alert);
+        });
+      }
+      alert.addEventListener("mouseenter", pause);
+      alert.addEventListener("mouseleave", resume);
+      alert.addEventListener("focusin", pause);
+      alert.addEventListener("focusout", function (event) {
+        if (!alert.contains(event.relatedTarget)) {
+          resume();
         }
       });
+      schedule();
     });
   }
 
@@ -459,8 +787,8 @@
      ------------------------------------------------------------------------ */
   function boot() {
     initSidebar();
-    initConfirmations();
-    initDismiss();
+    initFlashes();
+    initForms();
     initPasswordToggles();
     initPrint();
     initInvoiceForm();
