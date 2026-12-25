@@ -464,7 +464,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "exchange_rate": "REAL NOT NULL DEFAULT 1",
             "snapshot": "TEXT",
         },
-        "payments": {"currency_code": "TEXT NOT NULL DEFAULT 'XOF'"},
+        "payments": {
+            "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
+            "idempotency_key": "TEXT",
+        },
     }
     for table, cols in additions.items():
         if not _table_exists(conn, table):
@@ -473,6 +476,11 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         for col, ddl in cols.items():
             if col not in current:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    if _table_exists(conn, "payments"):
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_company_idempotency "
+            "ON payments(company_id, idempotency_key)"
+        )
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -499,11 +507,18 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
             "exchange_rate": "DOUBLE PRECISION NOT NULL DEFAULT 1",
             "snapshot": "TEXT",
         },
-        "payments": {"currency_code": "TEXT NOT NULL DEFAULT 'XOF'"},
+        "payments": {
+            "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
+            "idempotency_key": "TEXT",
+        },
     }
     for table, cols in additions.items():
         for col, ddl in cols.items():
             conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_company_idempotency "
+        "ON payments(company_id, idempotency_key)"
+    )
 
 
 def _init_postgres(dsn: str, reset: bool = False) -> None:

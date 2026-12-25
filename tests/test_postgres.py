@@ -210,7 +210,10 @@ class PostgresTestCase(unittest.TestCase):
         self.assertEqual(self.post(f"/factures/{invoice['id']}/valider").status_code, 200)
         pay = self.post(
             f"/factures/{invoice['id']}/paiements",
-            {"amount": "400", "method": "Virement", "reference": "VIR-PG-1", "paid_at": self.today_iso},
+            {
+                "amount": "400", "method": "Virement", "reference": "VIR-PG-1", "paid_at": self.today_iso,
+                "idempotency_key": secrets.token_urlsafe(24),
+            },
         )
         self.assertEqual(pay.status_code, 200)
         paid = self.query_one("SELECT amount_paid, status FROM invoices WHERE id = ?", (invoice["id"],))

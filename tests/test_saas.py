@@ -68,6 +68,17 @@ class SaaSTestCase(unittest.TestCase):
         payload.setdefault("csrf_token", self.token())
         return self.client.post(path, data=payload, follow_redirects=follow_redirects, **kwargs)
 
+    def post_forged_host(self, path, data=None, host="pirate.test", follow_redirects=True):
+        """Envoie une requête avec un en-tête Host forgé tout en gardant la session."""
+        payload = dict(data or {})
+        payload.setdefault("csrf_token", self.token())
+        cookie = self.client.get_cookie("faktupro_session")
+        if cookie:
+            self.client.set_cookie("faktupro_session", cookie.value, domain=host)
+        return self.client.post(
+            path, data=payload, headers={"Host": host}, follow_redirects=follow_redirects
+        )
+
     def db(self):
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
@@ -334,6 +345,7 @@ class SaaSTestCase(unittest.TestCase):
                 "method": "Virement",
                 "reference": "VIR-EUR-1",
                 "paid_at": self.today_iso,
+                "idempotency_key": secrets.token_urlsafe(24),
             },
         )
         self.assertEqual(pay.status_code, 200)
@@ -672,12 +684,146 @@ class SaaSTestCase(unittest.TestCase):
         barrier = threading.Barrier(2, timeout=10)
         original = getattr(invoices, hook_name)
         with mock.patch.object(invoices, hook_name, wrap(original, barrier)):
-            threads = [threading.Thread(target=c.post, args=(path,),
-                                        kwargs={"data": dict(data, csrf_token="jeton")}) for c in clients]
+            threads = [
+                threading.Thread(
+                    target=c.post,
+                    args=(path,),
+                    kwargs={"data": dict(data(idx) if callable(data) else data, csrf_token="jeton")},
+                )
+                for idx, c in enumerate(clients)
+            ]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
+
+    def _payment_form_hidden_fields(self, invoice_id):
+        """Extrait les champs cachés du formulaire de paiement affiché sur la fiche facture."""
+        html = self.get(f"/factures/{invoice_id}").get_data(as_text=True)
+        match = re.search(
+            rf'<form[^>]*action="/factures/{invoice_id}/paiements"[^>]*>(.*?)</form>',
+            html,
+            flags=re.S,
+        )
+        self.assertIsNotNone(match, "Formulaire de paiement introuvable")
+        return dict(re.findall(r'<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"', match.group(1)))
+
+    def test_sequential_duplicate_partial_payment_recorded_once(self):
+        self.setup_admin()
+        client_id = self.create_client("Client Partiel")
+        self.post("/factures/nouvelle", {
+            "client_id": client_id, "issue_date": self.today_iso, "due_date": self.due_iso,
+            "tax_rate": "0", "discount": "0", "currency_code": "XOF",
+            "description": "Prestation", "quantity": "10", "unit_price": "1000",
+        })
+        invoice_id = self.query_one("SELECT id FROM invoices")["id"]
+        self.post(f"/factures/{invoice_id}/valider")
+
+        # Même formulaire envoyé deux fois de suite pour un paiement partiel de 2 000 sur 10 000.
+        hidden = self._payment_form_hidden_fields(invoice_id)
+        self.assertIn("idempotency_key", hidden)
+        payload = {
+            **hidden,
+            "amount": "2000",
+            "method": PAYMENT_METHODS[0],
+            "reference": "PART-1",
+            "paid_at": self.today_iso,
+        }
+        first = self.client.post(f"/factures/{invoice_id}/paiements", data=payload, follow_redirects=True)
+        second = self.client.post(f"/factures/{invoice_id}/paiements", data=payload, follow_redirects=True)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertIn("déjà été enregistré", second.get_data(as_text=True))
+
+        row = self.query_one("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS s FROM payments WHERE invoice_id = ?", (invoice_id,))
+        inv = self.query_one("SELECT amount_paid, status FROM invoices WHERE id = ?", (invoice_id,))
+        self.assertEqual((row["n"], row["s"]), (1, 2000))
+        self.assertEqual((inv["amount_paid"], inv["status"]), (2000, "partial"))
+
+        # Un second vrai paiement partiel (nouveau formulaire rechargé) reste accepté.
+        hidden2 = self._payment_form_hidden_fields(invoice_id)
+        self.assertNotEqual(hidden2["idempotency_key"], hidden["idempotency_key"])
+        payload2 = {
+            **hidden2,
+            "amount": "2000",
+            "method": PAYMENT_METHODS[0],
+            "reference": "PART-2",
+            "paid_at": self.today_iso,
+        }
+        third = self.client.post(f"/factures/{invoice_id}/paiements", data=payload2, follow_redirects=True)
+        self.assertEqual(third.status_code, 200)
+        row = self.query_one("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS s FROM payments WHERE invoice_id = ?", (invoice_id,))
+        inv = self.query_one("SELECT amount_paid, status FROM invoices WHERE id = ?", (invoice_id,))
+        self.assertEqual((row["n"], row["s"]), (2, 4000))
+        self.assertEqual((inv["amount_paid"], inv["status"]), (4000, "partial"))
+
+    def test_simultaneous_duplicate_partial_payment_recorded_once(self):
+        self.setup_admin()
+        client_id = self.create_client("Client Concurrent Partiel")
+        self.post("/factures/nouvelle", {
+            "client_id": client_id, "issue_date": self.today_iso, "due_date": self.due_iso,
+            "tax_rate": "0", "discount": "0", "currency_code": "XOF",
+            "description": "Prestation", "quantity": "10", "unit_price": "1000",
+        })
+        invoice_id = self.query_one("SELECT id FROM invoices")["id"]
+        self.post(f"/factures/{invoice_id}/valider")
+
+        def wrap(original, barrier):
+            def parse(value):
+                barrier.wait()
+                return original(value)
+            return parse
+
+        shared_key = secrets.token_urlsafe(32)
+        self.send_twice(
+            f"/factures/{invoice_id}/paiements",
+            {
+                "amount": "2000",
+                "method": PAYMENT_METHODS[0],
+                "paid_at": self.today_iso,
+                "idempotency_key": shared_key,
+            },
+            "parse_date",
+            wrap,
+        )
+        row = self.query_one("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS s FROM payments WHERE invoice_id = ?", (invoice_id,))
+        inv = self.query_one("SELECT amount_paid, status FROM invoices WHERE id = ?", (invoice_id,))
+        self.assertEqual((row["n"], row["s"]), (1, 2000))
+        self.assertEqual((inv["amount_paid"], inv["status"]), (2000, "partial"))
+
+    def test_payment_requires_valid_idempotency_key_and_handles_paid_replay(self):
+        invoice_id, client_id = self.issued_invoice()
+        # Absence de jeton ou jeton invalide : paiement refusé.
+        for bad_payload in (
+            {"amount": "1000", "method": PAYMENT_METHODS[0], "paid_at": self.today_iso},
+            {"amount": "1000", "method": PAYMENT_METHODS[0], "paid_at": self.today_iso, "idempotency_key": "court"},
+        ):
+            resp = self.post(f"/factures/{invoice_id}/paiements", bad_payload)
+            self.assertIn("invalide ou expiré", resp.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM payments")["n"], 0)
+
+        # Paiement total puis rejeu du même formulaire sur une facture déjà soldée.
+        hidden = self._payment_form_hidden_fields(invoice_id)
+        payload = {**hidden, "amount": "4000", "method": PAYMENT_METHODS[0], "paid_at": self.today_iso}
+        self.client.post(f"/factures/{invoice_id}/paiements", data=payload, follow_redirects=True)
+        replay = self.client.post(f"/factures/{invoice_id}/paiements", data=payload, follow_redirects=True)
+        self.assertIn("déjà été enregistré", replay.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM payments WHERE invoice_id = ?", (invoice_id,))["n"], 1)
+
+        # Réutilisation du même jeton sur une autre facture de l'entreprise : refusée.
+        self.post("/factures/nouvelle", {
+            "client_id": client_id, "issue_date": self.today_iso, "due_date": self.due_iso,
+            "tax_rate": "0", "discount": "0", "currency_code": "XOF",
+            "description": "Autre", "quantity": "1", "unit_price": "1000",
+        })
+        other_id = self.query_one("SELECT MAX(id) AS i FROM invoices")["i"]
+        self.post(f"/factures/{other_id}/valider")
+        reused = self.post(
+            f"/factures/{other_id}/paiements",
+            {"amount": "500", "method": PAYMENT_METHODS[0], "paid_at": self.today_iso, "idempotency_key": hidden["idempotency_key"]},
+        )
+        self.assertIn("déjà utilisé", reused.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM payments WHERE invoice_id = ?", (other_id,))["n"], 0)
 
     def test_simultaneous_payments_cannot_overpay(self):
         invoice_id, _ = self.issued_invoice()
@@ -688,9 +834,18 @@ class SaaSTestCase(unittest.TestCase):
                 return original(value)
             return parse
 
-        self.send_twice(f"/factures/{invoice_id}/paiements",
-                        {"amount": "4000", "method": PAYMENT_METHODS[0], "paid_at": self.today_iso},
-                        "parse_date", wrap)
+        # Deux jetons distincts : vérifie toujours la garde atomique contre le trop-perçu.
+        self.send_twice(
+            f"/factures/{invoice_id}/paiements",
+            lambda idx: {
+                "amount": "4000",
+                "method": PAYMENT_METHODS[0],
+                "paid_at": self.today_iso,
+                "idempotency_key": f"overpay-test-key-{idx}-{secrets.token_hex(8)}",
+            },
+            "parse_date",
+            wrap,
+        )
         row = self.query_one("SELECT COUNT(*) AS n, SUM(amount) AS s FROM payments")
         self.assertEqual((row["n"], row["s"]), (1, 4000))
 
@@ -749,6 +904,104 @@ class SaaSTestCase(unittest.TestCase):
                 link = absolute_url("auth.reset_password", token="abc")
         self.assertTrue(link.startswith("https://app.faktupro.test/"))
         self.assertNotIn("pirate.test", link)
+
+    def test_email_links_never_fall_back_to_forged_host(self):
+        with mock.patch.dict(os.environ, {"APP_URL": "", "RENDER_EXTERNAL_URL": ""}):
+            with self.app.test_request_context(base_url="http://pirate.test"):
+                link = absolute_url("auth.reset_password", token="abc")
+            self.assertTrue(link.startswith("http://localhost:5000/"))
+            self.assertNotIn("pirate.test", link)
+            self.app.config["IS_PRODUCTION"] = True
+            try:
+                with self.app.test_request_context(base_url="http://pirate.test"):
+                    with self.assertRaises(RuntimeError):
+                        absolute_url("auth.reset_password", token="abc")
+            finally:
+                self.app.config["IS_PRODUCTION"] = False
+
+    def test_password_reset_and_invitation_emails_ignore_forged_host(self):
+        self.setup_admin()
+        cid = self.company_id()
+        with mock.patch.dict(os.environ, {
+            "APP_URL": "https://app.faktupro.test",
+            "RENDER_EXTERNAL_URL": "",
+            "SMTP_HOST": "",
+        }):
+            self.post_forged_host(
+                "/admin/utilisateurs/nouveau",
+                {
+                    "email": "invitee@example.test",
+                    "role": "agent",
+                    "name": "Pirate",
+                    "password": "PiratePass123",
+                    "confirm_password": "PiratePass123",
+                },
+            )
+            body = self.query_one(
+                "SELECT body FROM email_outbox WHERE to_email = 'invitee@example.test' ORDER BY id DESC"
+            )["body"]
+            self.assertIn("https://app.faktupro.test/invitation/", body)
+            self.assertNotIn("pirate.test", body)
+            # L'admin ne crée pas de compte : l'invité choisit lui-même son mot de passe.
+            self.assertIsNone(
+                self.query_one("SELECT id FROM users WHERE email = 'invitee@example.test'")
+            )
+            self.assertIsNotNone(
+                self.query_one("SELECT id FROM invitations WHERE company_id = ? AND email = 'invitee@example.test'", (cid,))
+            )
+            path = re.search(r"/invitation/[\w-]+", body).group(0)
+            guest = self.app.test_client()
+            guest.get(path)
+            with guest.session_transaction() as sess:
+                sess["_csrf"] = "jeton-invite"
+            accepted = guest.post(
+                path,
+                data={
+                    "csrf_token": "jeton-invite",
+                    "name": "Invitée Choix",
+                    "password": "ChoixInvitee123",
+                    "confirm_password": "ChoixInvitee123",
+                },
+                follow_redirects=True,
+            )
+            self.assertEqual(accepted.status_code, 200)
+            from werkzeug.security import check_password_hash
+
+            created = self.query_one(
+                "SELECT name, password_hash FROM users WHERE email = 'invitee@example.test'"
+            )
+            self.assertEqual(created["name"], "Invitée Choix")
+            self.assertTrue(check_password_hash(created["password_hash"], "ChoixInvitee123"))
+
+            self.logout()
+            self.post_forged_host(
+                "/mot-de-passe-oublie",
+                {"email": "admin@faktupro.test"},
+            )
+            reset_body = self.query_one(
+                "SELECT body FROM email_outbox WHERE to_email = 'admin@faktupro.test' ORDER BY id DESC"
+            )["body"]
+            self.assertIn("https://app.faktupro.test/reinitialiser/", reset_body)
+            self.assertNotIn("pirate.test", reset_body)
+
+    def test_checkout_urls_ignore_forged_host(self):
+        self.setup_admin()
+        captured = {}
+
+        def fake_checkout(tx, company, plan, cycle, base_url):
+            captured["base_url"] = base_url
+            return ""
+
+        with mock.patch.dict(os.environ, {
+            "APP_URL": "https://app.faktupro.test",
+            "PAYMENT_PROVIDER": "paystack",
+        }), mock.patch("faktupro.billing.create_checkout_url", side_effect=fake_checkout):
+            resp = self.post_forged_host(
+                "/abonnement/choisir",
+                {"plan_code": "business", "billing_cycle": "monthly"},
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(captured.get("base_url"), "https://app.faktupro.test")
 
     def test_reminders_sent_once_and_stop(self):
         invoice_id, client_id = self.issued_invoice()

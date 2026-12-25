@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+import secrets
 from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
@@ -44,6 +45,11 @@ payments_bp = Blueprint("payments", __name__, url_prefix="/paiements")
 PER_PAGE = 12
 PAYMENTS_PER_PAGE = 15
 MAX_LINES = 60
+_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+class _DuplicatePayment(Exception):
+    """Jeton de paiement déjà enregistré pour cette entreprise."""
 
 
 def _safe_prefix(raw: str) -> str:
@@ -523,6 +529,7 @@ def detail(invoice_id: int):
         payment_methods=PAYMENT_METHODS,
         today=today_iso(),
         currency_decimals=currency_decimals(invoice["currency_code"]),
+        payment_token=secrets.token_urlsafe(32),
     )
 
 
@@ -834,6 +841,19 @@ def add_payment(invoice_id: int):
     ).fetchone()
     if not invoice:
         abort(404)
+    idempotency_key = clean_line(request.form.get("idempotency_key"), 128)
+    if _IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
+        existing = db.execute(
+            "SELECT invoice_id FROM payments WHERE company_id = ? AND idempotency_key = ?",
+            (cid, idempotency_key),
+        ).fetchone()
+        if existing:
+            if existing["invoice_id"] == invoice_id:
+                flash("Ce paiement a déjà été enregistré.", "info")
+            else:
+                flash("Jeton de paiement déjà utilisé : rechargez la page et réessayez.", "error")
+            return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
+
     if invoice["status"] not in ("sent", "partial"):
         flash("Les paiements ne sont acceptés que sur une facture envoyée ou partiellement payée.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
@@ -856,31 +876,44 @@ def add_payment(invoice_id: int):
     if method not in PAYMENT_METHODS:
         flash("Mode de paiement invalide.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
+    if not _IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
+        flash("Formulaire de paiement invalide ou expiré : rechargez la page et réessayez.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
 
-    with db:
-        # Mise à jour conditionnelle et atomique : un envoi concurrent ne peut pas dépasser le total.
-        updated = db.execute(
-            "UPDATE invoices SET amount_paid = amount_paid + ?, "
-            "status = CASE WHEN amount_paid + ? >= total THEN 'paid' ELSE 'partial' END, "
-            "updated_at = datetime('now') "
-            "WHERE id = ? AND company_id = ? AND status IN ('sent', 'partial') AND amount_paid + ? <= total",
-            (amount, amount, invoice_id, cid, amount),
-        )
-        if updated.rowcount != 1:
-            flash("La facture a changé entre-temps : paiement non enregistré.", "error")
-            return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
-        db.execute(
-            "INSERT INTO payments (company_id, invoice_id, amount, currency_code, method, reference, paid_at, created_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (cid, invoice_id, amount, code, method, reference, paid_at, g.user["id"]),
-        )
-        new_status = db.execute(
-            "SELECT status FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
-        ).fetchone()["status"]
-        log_activity(
-            db, "paiement", "facture", invoice_id,
-            f"Paiement de {format_money(amount, code)} ({method}) sur {invoice['number']}",
-        )
+    try:
+        with db:
+            # Mise à jour conditionnelle et atomique : un envoi concurrent ne peut pas dépasser le total.
+            updated = db.execute(
+                "UPDATE invoices SET amount_paid = amount_paid + ?, "
+                "status = CASE WHEN amount_paid + ? >= total THEN 'paid' ELSE 'partial' END, "
+                "updated_at = datetime('now') "
+                "WHERE id = ? AND company_id = ? AND status IN ('sent', 'partial') AND amount_paid + ? <= total",
+                (amount, amount, invoice_id, cid, amount),
+            )
+            if updated.rowcount != 1:
+                flash("La facture a changé entre-temps : paiement non enregistré.", "error")
+                return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
+            # Insertion idempotente : un double envoi (séquentiel ou concurrent) du même formulaire
+            # ne peut pas créer un second paiement ; la levée d'exception annule la mise à jour.
+            inserted = db.execute(
+                "INSERT INTO payments (company_id, invoice_id, amount, currency_code, method, reference, "
+                "paid_at, created_by, idempotency_key) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(company_id, idempotency_key) DO NOTHING",
+                (cid, invoice_id, amount, code, method, reference, paid_at, g.user["id"], idempotency_key),
+            )
+            if inserted.rowcount != 1:
+                raise _DuplicatePayment()
+            new_status = db.execute(
+                "SELECT status FROM invoices WHERE id = ? AND company_id = ?", (invoice_id, cid)
+            ).fetchone()["status"]
+            log_activity(
+                db, "paiement", "facture", invoice_id,
+                f"Paiement de {format_money(amount, code)} ({method}) sur {invoice['number']}",
+            )
+    except _DuplicatePayment:
+        flash("Ce paiement a déjà été enregistré.", "info")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
     flash("Paiement enregistré : facture " + ("payée." if new_status == "paid" else "partiellement payée."), "success")
     return redirect(url_for("invoices.detail", invoice_id=invoice_id) + "#paiements")
 

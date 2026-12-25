@@ -225,6 +225,7 @@
     </div>
     <form method="post" action="{{ url_for('invoices.add_payment', invoice_id=invoice.id) }}" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="idempotency_key" value="{{ payment_token }}">
       <div class="form-grid">
         <div class="field">
           <label for="amount">Montant ({{ invoice.currency_code }}) <span class="req">*</span></label>

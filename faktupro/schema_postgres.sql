@@ -215,6 +215,7 @@ CREATE TABLE IF NOT EXISTS payments (
     method TEXT NOT NULL,
     reference TEXT NOT NULL DEFAULT '',
     paid_at TEXT NOT NULL,
+    idempotency_key TEXT,
     created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
 );

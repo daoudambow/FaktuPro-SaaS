@@ -7,6 +7,7 @@ import html
 import io
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import tempfile
@@ -510,7 +511,10 @@ class InvoiceFlowTests(FaktuProTestCase):
         # Paiement partiel
         resp = self.post(
             f"/factures/{invoice['id']}/paiements",
-            {"amount": "3000", "method": "Wave", "reference": "WAVE-001", "paid_at": self.today_iso},
+            {
+                "amount": "3000", "method": "Wave", "reference": "WAVE-001", "paid_at": self.today_iso,
+                "idempotency_key": secrets.token_urlsafe(24),
+            },
         )
         self.assertIn("partiellement payée", resp.get_data(as_text=True))
         row = self.query_one("SELECT status, amount_paid FROM invoices WHERE id = ?", (invoice["id"],))
@@ -530,7 +534,10 @@ class InvoiceFlowTests(FaktuProTestCase):
         # Solde
         resp = self.post(
             f"/factures/{invoice['id']}/paiements",
-            {"amount": "4590", "method": "Virement", "reference": "VIR-77"},
+            {
+                "amount": "4590", "method": "Virement", "reference": "VIR-77",
+                "idempotency_key": secrets.token_urlsafe(24),
+            },
         )
         self.assertIn("payée", resp.get_data(as_text=True))
         row = self.query_one("SELECT status, amount_paid FROM invoices WHERE id = ?", (invoice["id"],))
@@ -600,7 +607,10 @@ class InvoiceFlowTests(FaktuProTestCase):
         )
         invoice = self.last_invoice()
         self.post(f"/factures/{invoice['id']}/valider")
-        self.post(f"/factures/{invoice['id']}/paiements", {"amount": "500", "method": "Espèces"})
+        self.post(
+            f"/factures/{invoice['id']}/paiements",
+            {"amount": "500", "method": "Espèces", "idempotency_key": secrets.token_urlsafe(24)},
+        )
         resp = self.post(f"/factures/{invoice['id']}/annuler")
         self.assertIn("supprimez-les d'abord", html.unescape(resp.get_data(as_text=True)))
         self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (invoice["id"],))["status"], "partial")
@@ -760,7 +770,10 @@ class InvoiceFlowTests(FaktuProTestCase):
         )
         invoice = self.last_invoice()
         self.post(f"/factures/{invoice['id']}/valider")
-        self.post(f"/factures/{invoice['id']}/paiements", {"amount": "1000", "method": "Wave"})
+        self.post(
+            f"/factures/{invoice['id']}/paiements",
+            {"amount": "1000", "method": "Wave", "idempotency_key": secrets.token_urlsafe(24)},
+        )
 
         resp = self.get("/rapports")
         self.assertEqual(resp.status_code, 200)

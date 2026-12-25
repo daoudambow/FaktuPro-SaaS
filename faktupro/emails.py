@@ -6,20 +6,22 @@ import re
 import smtplib
 from email.message import EmailMessage
 
-from flask import current_app, has_request_context, request, url_for
+from flask import current_app, url_for
 
 from .db import get_db
 
 
 def app_base_url() -> str:
-    """Adresse publique fixée par la configuration, jamais par la requête en production."""
+    """Adresse publique fixée par la configuration, jamais par l'en-tête Host de la requête."""
     configured = (os.environ.get("APP_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
     if configured:
         return configured
     if current_app.config.get("IS_PRODUCTION"):
         raise RuntimeError("APP_URL est obligatoire en production.")
-    if has_request_context():
-        return request.url_root.rstrip("/")
+    server_name = str(current_app.config.get("SERVER_NAME") or "").strip().rstrip("/")
+    if server_name:
+        scheme = str(current_app.config.get("PREFERRED_URL_SCHEME") or "http").strip() or "http"
+        return f"{scheme}://{server_name}"
     return "http://localhost:5000"
 
 

@@ -519,9 +519,11 @@ def choose_plan():
     tx = create_transaction(db, g.company["id"], plan, billing_cycle, provider)
     checkout_url = ""
     if provider != "manual":
+        from .emails import app_base_url
+
         company_row = dict(db.execute("SELECT * FROM companies WHERE id = ?", (g.company["id"],)).fetchone())
         company_row["email"] = g.user.get("email", "")
-        checkout_url = create_checkout_url(tx, company_row, plan, billing_cycle, request.url_root) or ""
+        checkout_url = create_checkout_url(tx, company_row, plan, billing_cycle, app_base_url()) or ""
         if checkout_url:
             db.execute("UPDATE billing_transactions SET checkout_url = ? WHERE id = ?", (checkout_url, tx["id"]))
     log_activity(
