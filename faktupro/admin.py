@@ -137,7 +137,7 @@ def user_create():
                 db.commit()
                 sent = send_email(
                     data["email"],
-                    f"Invitation à rejoindre {g.company['name']} sur FaktuPro",
+                    f"Invitation à rejoindre {g.company['name']} sur Reglano",
                     f"Bonjour,\n\nVous êtes invité(e) à rejoindre {g.company['name']} :\n{link}\n\n"
                     "Ce lien expire dans 72 heures.",
                 )

@@ -61,7 +61,7 @@
       <div class="field">
         <label for="cost">Coût d'achat ({{ currency_code }})</label>
         <input class="input {{ 'input-error' if errors.get('cost') }}" type="number" id="cost" name="cost" value="{{ data.cost }}" min="0" step="{{ currency_code|step }}" inputmode="{{ currency_code|inputmode }}" placeholder="0">
-        {% if errors.get('cost') %}<p class="field-error">{{ errors.get('cost') }}</p>{% else %}<p class="hint">Utilisé pour estimer votre marge.</p>{% endif %}
+        {% if errors.get('cost') %}<p class="field-error">{{ errors.get('cost') }}</p>{% else %}<p class="hint">Coût d'achat informatif, non affiché sur les factures clients.</p>{% endif %}
       </div>
       <div class="field">
         <label for="stock">Stock disponible</label>

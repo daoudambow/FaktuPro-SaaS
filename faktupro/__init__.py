@@ -429,7 +429,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             try:
                 from .monitoring import notify_alert
 
-                notify_alert(app, "Erreur serveur 500 sur FaktuPro", f"Route : {request.path}")
+                notify_alert(app, "Erreur serveur 500 sur Reglano", f"Route : {request.path}")
             except Exception:
                 pass
         return _server_error(exc)
@@ -637,8 +637,8 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         ok = send_email(
             to,
-            "Test SMTP — FaktuPro",
-            "Ceci est un e-mail de test envoyé par FaktuPro. Si vous le recevez, le SMTP est opérationnel.",
+            "Test SMTP — Reglano",
+            "Ceci est un e-mail de test envoyé par Reglano. Si vous le recevez, le SMTP est opérationnel.",
         )
         if not ok:
             raise click.ClickException(

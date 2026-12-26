@@ -45,7 +45,7 @@ def _log_platform(db, company_id: int, details: str) -> None:
             "VALUES (?, NULL, ?, 'plateforme', 'entreprise', ?, ?, '')",
             (
                 company_id,
-                "Équipe FaktuPro (plateforme)",
+                "Équipe Reglano (plateforme)",
                 company_id,
                 clean_line(details, 300),
             ),

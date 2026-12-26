@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>{% block title %}FaktuPro{% endblock %} · FaktuPro</title>
+  <title>{% block title %}Reglano{% endblock %} · Reglano</title>
   <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
@@ -17,7 +17,7 @@
     <div class="sidebar-brand">
       <a href="{{ url_for('main.dashboard') if g.company else (url_for('platform.index') if g.user.is_superadmin else url_for('companies.index')) }}" class="brand">
         <span class="brand-mark">{{ icon('wallet', 20) }}</span>
-        <span class="brand-text">Faktu<span>Pro</span></span>
+        <span class="brand-text">Reglano</span>
       </a>
       <button type="button" class="icon-btn sidebar-close" data-sidebar-close aria-label="Fermer le menu">{{ icon('x', 20) }}</button>
     </div>
@@ -166,7 +166,7 @@
     </main>
 
     <footer class="app-footer">
-      <span><strong>FaktuPro</strong> — facturation, clients &amp; stock pour l'Afrique</span>
+      <span><strong>Reglano</strong> — facturation, clients &amp; stock pour l'Afrique</span>
       <span>{% if g.company %}{{ g.company.name }} · {{ g.company.base_currency }}{% else %}SaaS multi-entreprises{% endif %} · <a class="link" href="{{ url_for('main.legal_privacy') }}">Confidentialité</a> · <a class="link" href="{{ url_for('main.legal_cgu') }}">CGU</a></span>
     </footer>
   </div>

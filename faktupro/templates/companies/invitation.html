@@ -12,7 +12,7 @@
         <h1>Rejoindre « {{ invitation.company_name }} »</h1>
         <p class="muted">
           {% if invitation.inviter_name %}{{ invitation.inviter_name }} vous invite{% else %}Vous êtes invité(e){% endif %}
-          à collaborer sur FaktuPro en tant que {{ 'administrateur' if invitation.role == 'admin' else 'agent' }}.
+          à collaborer sur Reglano en tant que {{ 'administrateur' if invitation.role == 'admin' else 'agent' }}.
           Devise de base : {{ invitation.base_currency }}.
         </p>
       </div>

@@ -516,7 +516,7 @@ def maybe_auto_backup(app) -> None:
             try:
                 from .monitoring import notify_alert
 
-                notify_alert(app, "Échec de la sauvegarde automatique FaktuPro", "Consultez les journaux du serveur.")
+                notify_alert(app, "Échec de la sauvegarde automatique Reglano", "Consultez les journaux du serveur.")
             except Exception:
                 pass
 

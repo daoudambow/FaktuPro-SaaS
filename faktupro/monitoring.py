@@ -18,7 +18,7 @@ def _webhook_url(app=None) -> str:
 def notify_alert(app, title: str, details: str = "") -> None:
     """Envoie une alerte (webhook Slack/Teams/générique) sans bloquer la requête."""
     url = _webhook_url(app)
-    message = f"[FaktuPro] {title}" + (f"\n{details}" if details else "")
+    message = f"[Reglano] {title}" + (f"\n{details}" if details else "")
     if not url:
         try:
             app.logger.warning("ALERTE : %s", message)

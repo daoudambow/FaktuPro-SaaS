@@ -95,7 +95,7 @@ def _send_verification_email(db, user) -> None:
     link = absolute_url("auth.verify_email", token=token)
     send_email(
         user["email"],
-        "Vérifiez votre adresse e-mail — FaktuPro",
+        "Vérifiez votre adresse e-mail — Reglano",
         f"Bonjour {user['name']},\n\nConfirmez votre adresse e-mail en ouvrant ce lien :\n{link}\n\n"
         "Ce lien expire dans 48 heures. Si vous n'êtes pas à l'origine de cette inscription, ignorez ce message.",
     )
@@ -422,7 +422,7 @@ def forgot_password():
                 link = absolute_url("auth.reset_password", token=token)
                 send_email(
                     user["email"],
-                    "Réinitialisation de votre mot de passe — FaktuPro",
+                    "Réinitialisation de votre mot de passe — Reglano",
                     f"Bonjour {user['name']},\n\nPour définir un nouveau mot de passe, ouvrez ce lien :\n{link}\n\n"
                     "Ce lien expire dans 2 heures. Si vous n'avez pas demandé cette réinitialisation, ignorez ce message.",
                 )

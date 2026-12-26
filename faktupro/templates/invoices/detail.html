@@ -26,7 +26,7 @@
   <div class="action-buttons">
     <form method="post" action="{{ url_for('invoices.validate', invoice_id=invoice.id) }}" data-confirm="Valider la facture {{ invoice.number }} ? Le stock des produits sera décompté et la facture passera au statut « Envoyée »." data-confirm-ok="Valider">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button type="submit" class="btn btn-primary">{{ icon('send', 16) }} Valider et envoyer</button>
+      <button type="submit" class="btn btn-primary">{{ icon('send', 16) }} Valider la facture</button>
     </form>
     <form method="post" action="{{ url_for('invoices.delete', invoice_id=invoice.id) }}" data-confirm="Supprimer définitivement le brouillon {{ invoice.number }} ?" data-confirm-variant="danger" data-confirm-ok="Supprimer">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

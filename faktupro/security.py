@@ -64,7 +64,7 @@ def verify_totp(secret: str, code: str, for_time: float | None = None, window: i
     return verify_totp_step(secret, code, for_time=for_time, window=window) is not None
 
 
-def otpauth_uri(secret: str, account: str, issuer: str = "FaktuPro") -> str:
+def otpauth_uri(secret: str, account: str, issuer: str = "Reglano") -> str:
     label = quote(f"{issuer}:{account}", safe="")
     return (
         f"otpauth://totp/{label}?secret={quote(secret, safe='')}"
