@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Dépenses{% endblock %}
+{% block page_title %}Dépenses{% endblock %}
+{% block page_subtitle %}{{ total }} dépense{{ 's' if total != 1 }} — Total des dépenses affichées : {{ total_amount|fcfa }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('expenses.create') }}">{{ icon('plus', 17) }} Nouvelle dépense</a>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <form class="toolbar toolbar-wrap" method="get" action="{{ url_for('expenses.index') }}" role="search">
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Libellé ou référence…" aria-label="Rechercher une dépense">
+    </span>
+    <select class="input select" name="category" aria-label="Catégorie">
+      <option value="">Toutes les catégories</option>
+      {% for key, label in categories.items() %}
+      <option value="{{ key }}" {{ 'selected' if category == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label class="field-inline">
+      <span class="muted small">Du</span>
+      <input class="input" type="date" name="start_date" value="{{ start_date }}" aria-label="Date de début">
+    </label>
+    <label class="field-inline">
+      <span class="muted small">Au</span>
+      <input class="input" type="date" name="end_date" value="{{ end_date }}" aria-label="Date de fin">
+    </label>
+    <button class="btn btn-secondary" type="submit">{{ icon('search', 16) }} Filtrer</button>
+    <a class="btn btn-ghost" href="{{ url_for('expenses.index', all='1') }}">Tout voir</a>
+    {% if q or category or not all_mode %}
+    <a class="btn btn-ghost" href="{{ url_for('expenses.index') }}">Mois en cours</a>
+    {% endif %}
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Dépenses enregistrées</h2>
+      <p class="card-sub">{{ total }} dépense{{ 's' if total != 1 }} — Total des dépenses affichées : {{ total_amount|fcfa }}</p>
+    </div>
+    {% if all_mode %}<span class="badge badge-draft">Toutes les périodes</span>{% endif %}
+  </div>
+
+  {% if expenses %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Catégorie</th>
+          <th>Libellé</th>
+          <th class="num">Montant</th>
+          <th>Moyen de paiement</th>
+          <th>Référence</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in expenses %}
+        <tr>
+          <td class="nowrap">{{ e.expense_date|datefr }}</td>
+          <td>{{ categories.get(e.category, e.category) }}</td>
+          <td>{{ e.label }}</td>
+          <td class="num nowrap strong">{{ e.amount|money(currency_code) }}</td>
+          <td>{{ e.payment_method }}</td>
+          <td>{{ e.reference or '—' }}</td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('expenses.edit', expense_id=e.id) }}">{{ icon('edit', 15) }} Modifier</a>
+              <form method="post" action="{{ url_for('expenses.delete', expense_id=e.id) }}" data-confirm="Supprimer définitivement la dépense « {{ e.label }} » de {{ e.amount|money(currency_code) }} ?" data-confirm-variant="danger" data-confirm-ok="Supprimer">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer" aria-label="Supprimer {{ e.label }}">{{ icon('trash', 15) }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif q or category %}
+  {{ m.empty_state("Aucune dépense trouvée", "Aucune dépense ne correspond à ces critères de recherche.") }}
+  {% else %}
+  {{ m.empty_state("Aucune dépense enregistrée sur cette période", "Enregistrez une sortie d'argent déjà payée ou affichez toutes les périodes.") }}
+  {% endif %}
+
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {{ m.pager(page, pages, prev_url, next_url) }}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

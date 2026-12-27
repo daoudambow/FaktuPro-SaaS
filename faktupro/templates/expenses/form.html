@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Modifier la dépense' if expense else 'Nouvelle dépense' }}{% endblock %}
+{% block page_title %}{{ 'Modifier la dépense' if expense else 'Nouvelle dépense' }}{% endblock %}
+{% block page_subtitle %}{{ 'Mettez à jour les informations de cette dépense.' if expense else 'Enregistrez une sortie d’argent déjà payée.' }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('expenses.index') }}">{{ icon('arrow-left', 17) }} Dépenses</a>
+{% endblock %}
+
+{% block content %}
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">Certaines informations sont incomplètes ou invalides. Corrigez les champs signalés ci-dessous.</p>
+</div>
+{% endif %}
+
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">{{ form_hint }}</p>
+</div>
+
+<form method="post" action="{{ url_for('expenses.edit', expense_id=expense.id) if expense else url_for('expenses.create') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations de la dépense</h2>
+        <p class="card-sub">Date, catégorie, libellé et montant en devise de base ({{ currency_code }}).</p>
+      </div>
+    </div>
+
+    <div class="form-grid">
+      <div class="field field-full">
+        <label for="label">Libellé <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('label') }}" type="text" id="label" name="label" value="{{ data.label }}" maxlength="200" placeholder="Ex. Loyer bureau Plateau — décembre" required>
+        {% if errors.get('label') %}<p class="field-error">{{ errors.get('label') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="category">Catégorie <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('category') }}" id="category" name="category" required>
+          <option value="">— Sélectionner une catégorie —</option>
+          {% for key, label in categories.items() %}
+          <option value="{{ key }}" {{ 'selected' if data.category == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('category') %}<p class="field-error">{{ errors.get('category') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="expense_date">Date de la dépense <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('expense_date') }}" type="date" id="expense_date" name="expense_date" value="{{ data.expense_date }}" required>
+        {% if errors.get('expense_date') %}<p class="field-error">{{ errors.get('expense_date') }}</p>{% else %}<p class="hint">Au format AAAA-MM-JJ.</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="amount">Montant ({{ currency_code }}) <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('amount') }}" type="number" id="amount" name="amount" value="{{ data.amount }}" min="0" step="{{ currency_code|step }}" inputmode="{{ currency_code|inputmode }}" placeholder="0" required>
+        {% if errors.get('amount') %}<p class="field-error">{{ errors.get('amount') }}</p>{% else %}<p class="hint">Montant strictement positif en devise de base ({{ currency_code }}).</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="payment_method">Moyen de paiement <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('payment_method') }}" id="payment_method" name="payment_method" required>
+          {% for method in payment_methods %}
+          <option value="{{ method }}" {{ 'selected' if data.payment_method == method }}>{{ method }}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('payment_method') %}<p class="field-error">{{ errors.get('payment_method') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="reference">Référence <span class="muted small">(facultatif)</span></label>
+        <input class="input {{ 'input-error' if errors.get('reference') }}" type="text" id="reference" name="reference" value="{{ data.reference }}" maxlength="100" placeholder="N° de reçu, facture fournisseur, chèque…">
+        {% if errors.get('reference') %}<p class="field-error">{{ errors.get('reference') }}</p>{% endif %}
+      </div>
+    </div>
+
+    <div class="form-actions form-actions-sticky">
+      <a class="btn btn-ghost" href="{{ url_for('expenses.index') }}">Annuler</a>
+      <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} {{ 'Enregistrer les modifications' if expense else 'Enregistrer la dépense' }}</button>
+    </div>
+  </section>
+</form>
+{% endblock %}

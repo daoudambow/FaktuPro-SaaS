@@ -372,3 +372,19 @@ CREATE TABLE IF NOT EXISTS reminders (
     recipient_email TEXT,
     UNIQUE (invoice_id, step)
 );
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    expense_date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    label TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    payment_method TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_company_date ON expenses(company_id, expense_date);

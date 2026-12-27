@@ -22,7 +22,7 @@ _LOCK = threading.Lock()
 _LAST_CHECK = 0.0
 
 PG_TABLES = [
-    "plans", "currencies", "users", "companies", "memberships", "settings",
+    "plans", "currencies", "users", "companies", "expenses", "memberships", "settings",
     "company_currencies", "subscriptions", "billing_transactions", "clients",
     "products", "invoices", "invoice_items", "quotes", "quote_items", "payments", "activity_log",
     "auth_tokens", "invitations", "login_attempts", "email_outbox",

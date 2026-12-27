@@ -26,6 +26,7 @@ TABLES = [
     "currencies",
     "users",
     "companies",
+    "expenses",
     "memberships",
     "settings",
     "company_currencies",

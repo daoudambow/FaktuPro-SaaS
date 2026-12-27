@@ -135,11 +135,16 @@ def dashboard():
         (cid,),
     ).fetchall()
 
-    recent_logs = db.execute(
+    recent_logs_query = (
         "SELECT user_name, action, entity, entity_id, details, created_at FROM activity_log "
-        "WHERE company_id = ? ORDER BY id DESC LIMIT 6",
-        (cid,),
-    ).fetchall()
+        "WHERE company_id = ?"
+    )
+    recent_logs_params: list = [cid]
+    if g.user.get("role") != "admin":
+        # Les dépenses sont réservées aux administrateurs d'entreprise.
+        recent_logs_query += " AND entity != 'depense'"
+    recent_logs_query += " ORDER BY id DESC LIMIT 6"
+    recent_logs = db.execute(recent_logs_query, recent_logs_params).fetchall()
 
     months = _last_six_months()
     first_year, first_month = months[0]
@@ -157,6 +162,15 @@ def dashboard():
     max_total = max((m["total"] for m in monthly), default=0)
     for item in monthly:
         item["pct"] = int(round(item["total"] * 100 / max_total)) if max_total else 0
+
+    expenses_month = 0
+    if g.user.get("role") == "admin":
+        month_start = date.today().replace(day=1).isoformat()
+        expenses_month = int(db.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM expenses "
+            "WHERE company_id = ? AND expense_date >= ? AND expense_date <= ?",
+            (cid, month_start, today),
+        ).fetchone()[0] or 0)
 
     stats = {
         "ca_invoiced": ca_invoiced,
@@ -176,4 +190,5 @@ def dashboard():
         recent_invoices=recent_invoices,
         recent_logs=recent_logs,
         monthly=monthly,
+        expenses_month=expenses_month,
     )

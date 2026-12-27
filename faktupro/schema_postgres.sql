@@ -386,3 +386,19 @@ CREATE TABLE IF NOT EXISTS reminders (
     recipient_email TEXT,
     UNIQUE (invoice_id, step)
 );
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    expense_date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    label TEXT NOT NULL,
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    payment_method TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    created_by BIGINT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_company_date ON expenses(company_id, expense_date);

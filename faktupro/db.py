@@ -19,7 +19,7 @@ SCHEMA_POSTGRES_PATH = Path(__file__).with_name("schema_postgres.sql")
 PG_TABLES_WITH_ID = {
     "users", "companies", "memberships", "subscriptions", "billing_transactions",
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
-    "quotes", "quote_items",
+    "quotes", "quote_items", "expenses",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
     "user_backup_codes",
 }
@@ -496,6 +496,28 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_quotes_company_invoice "
             "ON quotes(company_id, invoice_id) WHERE invoice_id IS NOT NULL"
         )
+    if _table_exists(conn, "companies"):
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                expense_date TEXT NOT NULL,
+                category TEXT NOT NULL,
+                label TEXT NOT NULL,
+                amount INTEGER NOT NULL CHECK (amount > 0),
+                payment_method TEXT NOT NULL,
+                reference TEXT NOT NULL DEFAULT '',
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_expenses_company_date "
+            "ON expenses(company_id, expense_date)"
+        )
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -545,6 +567,27 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_quotes_company_invoice "
         "ON quotes(company_id, invoice_id) WHERE invoice_id IS NOT NULL"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS expenses (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            expense_date TEXT NOT NULL,
+            category TEXT NOT NULL,
+            label TEXT NOT NULL,
+            amount BIGINT NOT NULL CHECK (amount > 0),
+            payment_method TEXT NOT NULL,
+            reference TEXT NOT NULL DEFAULT '',
+            created_by BIGINT,
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_expenses_company_date "
+        "ON expenses(company_id, expense_date)"
     )
 
 
