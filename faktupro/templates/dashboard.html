@@ -65,6 +65,14 @@
       <p class="stat-sub">Dépenses payées enregistrées manuellement (ne représente pas le solde bancaire) · <a class="link" href="{{ url_for('expenses.index') }}">Voir les dépenses</a></p>
     </div>
   </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-warning">{{ icon('building', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">À payer à vos fournisseurs</p>
+      <p class="stat-value">{{ supplier_due|fcfa }}</p>
+      <p class="stat-sub">Factures reçues non soldées · <a class="link" href="{{ url_for('supplier_invoices.index') }}">Voir les factures fournisseurs</a></p>
+    </div>
+  </article>
   {% endif %}
 </div>
 

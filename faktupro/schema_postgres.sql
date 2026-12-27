@@ -449,3 +449,61 @@ CREATE INDEX IF NOT EXISTS idx_stock_movements_company_product
     ON stock_movements(company_id, product_id);
 CREATE INDEX IF NOT EXISTS idx_stock_movements_company_created
     ON stock_movements(company_id, created_at);
+
+CREATE TABLE IF NOT EXISTS suppliers (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    contact_name TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    tax_id TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_suppliers_company ON suppliers(company_id, LOWER(name));
+
+CREATE TABLE IF NOT EXISTS supplier_invoices (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    supplier_id BIGINT NOT NULL REFERENCES suppliers(id),
+    supplier_invoice_number TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    amount_paid BIGINT NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'open', 'partial', 'paid', 'cancelled')),
+    notes TEXT NOT NULL DEFAULT '',
+    created_by BIGINT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    CHECK (amount_paid <= amount)
+);
+
+CREATE INDEX IF NOT EXISTS idx_supplier_invoices_company_supplier
+    ON supplier_invoices(company_id, supplier_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_invoices_company_status_due
+    ON supplier_invoices(company_id, status, due_date);
+
+CREATE TABLE IF NOT EXISTS supplier_payments (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    supplier_invoice_id BIGINT NOT NULL REFERENCES supplier_invoices(id) ON DELETE CASCADE,
+    supplier_id BIGINT NOT NULL REFERENCES suppliers(id),
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    payment_method TEXT NOT NULL,
+    payment_date TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    created_by BIGINT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_invoice
+    ON supplier_payments(company_id, supplier_invoice_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date
+    ON supplier_payments(company_id, supplier_id, payment_date);

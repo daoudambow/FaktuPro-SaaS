@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Modifier le fournisseur' if supplier else 'Nouveau fournisseur' }}{% endblock %}
+{% block page_title %}{{ 'Modifier le fournisseur' if supplier else 'Nouveau fournisseur' }}{% endblock %}
+{% block page_subtitle %}{{ 'Mettez à jour les informations de ce fournisseur.' if supplier else 'Enregistrez une personne ou une société à qui vous achetez des marchandises ou services.' }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('suppliers.detail', supplier_id=supplier.id) if supplier else url_for('suppliers.index') }}">{{ icon('arrow-left', 17) }} Fournisseurs</a>
+{% endblock %}
+
+{% block content %}
+{% set active_tab = 'suppliers' %}
+{% include "suppliers/_tabs.html" %}
+
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">Certaines informations sont incomplètes ou invalides. Corrigez les champs signalés ci-dessous.</p>
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('suppliers.edit', supplier_id=supplier.id) if supplier else url_for('suppliers.create') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations du fournisseur</h2>
+        <p class="card-sub">Les fournisseurs sont réservés aux administrateurs de l'entreprise.</p>
+      </div>
+    </div>
+
+    <div class="form-grid">
+      <div class="field field-full">
+        <label for="name">Nom ou raison sociale <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('name') }}" type="text" id="name" name="name" value="{{ data.name }}" maxlength="200" placeholder="Ex. Société Sénégal Distribution" required>
+        {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="contact_name">Nom du contact <span class="muted small">(facultatif)</span></label>
+        <input class="input {{ 'input-error' if errors.get('contact_name') }}" type="text" id="contact_name" name="contact_name" value="{{ data.contact_name }}" maxlength="150">
+        {% if errors.get('contact_name') %}<p class="field-error">{{ errors.get('contact_name') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="phone">Téléphone <span class="muted small">(facultatif)</span></label>
+        <input class="input {{ 'input-error' if errors.get('phone') }}" type="text" id="phone" name="phone" value="{{ data.phone }}" maxlength="50">
+        {% if errors.get('phone') %}<p class="field-error">{{ errors.get('phone') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="email">E-mail <span class="muted small">(facultatif)</span></label>
+        <input class="input {{ 'input-error' if errors.get('email') }}" type="email" id="email" name="email" value="{{ data.email }}" maxlength="254">
+        {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="tax_id">Identifiant fiscal / NINEA <span class="muted small">(facultatif)</span></label>
+        <input class="input {{ 'input-error' if errors.get('tax_id') }}" type="text" id="tax_id" name="tax_id" value="{{ data.tax_id }}" maxlength="50">
+        {% if errors.get('tax_id') %}<p class="field-error">{{ errors.get('tax_id') }}</p>{% endif %}
+      </div>
+
+      <div class="field field-full">
+        <label for="address">Adresse <span class="muted small">(facultatif)</span></label>
+        <input class="input {{ 'input-error' if errors.get('address') }}" type="text" id="address" name="address" value="{{ data.address }}" maxlength="300">
+        {% if errors.get('address') %}<p class="field-error">{{ errors.get('address') }}</p>{% endif %}
+      </div>
+
+      <div class="field field-full">
+        <label for="notes">Notes internes <span class="muted small">(facultatif)</span></label>
+        <textarea class="input textarea {{ 'input-error' if errors.get('notes') }}" id="notes" name="notes" rows="3" maxlength="500">{{ data.notes }}</textarea>
+        {% if errors.get('notes') %}<p class="field-error">{{ errors.get('notes') }}</p>{% endif %}
+      </div>
+    </div>
+
+    <div class="form-actions form-actions-sticky">
+      <a class="btn btn-ghost" href="{{ url_for('suppliers.detail', supplier_id=supplier.id) if supplier else url_for('suppliers.index') }}">Annuler</a>
+      <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} {{ 'Enregistrer les modifications' if supplier else 'Enregistrer le fournisseur' }}</button>
+    </div>
+  </section>
+</form>
+{% endblock %}

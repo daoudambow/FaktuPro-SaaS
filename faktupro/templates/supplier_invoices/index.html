@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Factures fournisseurs{% endblock %}
+{% block page_title %}Factures fournisseurs{% endblock %}
+{% block page_subtitle %}Suivi des factures reçues et des montants restant à payer{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('supplier_invoices.create') }}">{{ icon('plus', 17) }} Nouvelle facture fournisseur</a>
+{% endblock %}
+
+{% block content %}
+{% set active_tab = 'invoices' %}
+{% include "suppliers/_tabs.html" %}
+
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">Montants dus à vos fournisseurs (hors dépenses simples enregistrées ailleurs dans Dépenses). Ces informations sont informatives : elles ne modifient pas la trésorerie automatiquement.</p>
+</div>
+
+<div class="stats-grid">
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-warning">{{ icon('building', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Total à payer aux fournisseurs</p>
+      <p class="stat-value">{{ total_due|money(currency_code) }}</p>
+      <p class="stat-sub">Factures à payer ou partiellement payées</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-icon-muted">{{ icon('alert-triangle', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Dont en retard</p>
+      <p class="stat-value">{{ overdue_due|money(currency_code) }}</p>
+      <p class="stat-sub">Échéance dépassée au {{ today_iso|datefr }}</p>
+    </div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon">{{ icon('invoice', 20) }}</div>
+    <div class="stat-body">
+      <p class="stat-label">Factures fournisseurs en retard / à payer</p>
+      <p class="stat-value">{{ due_count }}</p>
+      <p class="stat-sub">Factures au statut « À payer » ou « Partiellement payée »</p>
+    </div>
+  </article>
+</div>
+
+<section class="card">
+  <form class="toolbar toolbar-wrap" method="get" action="{{ url_for('supplier_invoices.index') }}" role="search">
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="N° facture ou nom du fournisseur…" aria-label="Rechercher une facture fournisseur">
+    </span>
+    <select class="input select" name="status" aria-label="Statut">
+      <option value="">Tous les statuts</option>
+      {% for key, label in status_labels.items() %}
+      <option value="{{ key }}" {{ 'selected' if status == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-secondary" type="submit">{{ icon('search', 16) }} Filtrer</button>
+    {% if q or status %}<a class="btn btn-ghost" href="{{ url_for('supplier_invoices.index') }}">Réinitialiser</a>{% endif %}
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Factures fournisseurs</h2>
+      <p class="card-sub">{{ invoices|length }} facture{{ 's' if invoices|length != 1 }} affichée{{ 's' if invoices|length != 1 }} en devise de base ({{ currency_code }})</p>
+    </div>
+  </div>
+
+  {% if invoices %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Fournisseur</th>
+          <th>N° facture</th>
+          <th>Date de facture</th>
+          <th>Échéance</th>
+          <th class="num">Montant total</th>
+          <th class="num">Déjà payé</th>
+          <th class="num">Reste à payer</th>
+          <th>Statut</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inv in invoices %}
+        {% set rest = inv.amount - inv.amount_paid %}
+        <tr>
+          <td><a class="link strong" href="{{ url_for('suppliers.detail', supplier_id=inv.supplier_id) }}">{{ inv.supplier_name }}</a></td>
+          <td><a class="link" href="{{ url_for('supplier_invoices.detail', invoice_id=inv.id) }}">{{ inv.supplier_invoice_number }}</a></td>
+          <td class="nowrap">{{ inv.issue_date|datefr }}</td>
+          <td class="nowrap">
+            {{ inv.due_date|datefr }}
+            {% if inv.status in ('open', 'partial') and inv.due_date < today_iso %}<span class="badge badge-cancelled">En retard</span>{% endif %}
+          </td>
+          <td class="num nowrap">{{ inv.amount|money(currency_code) }}</td>
+          <td class="num nowrap">{{ inv.amount_paid|money(currency_code) }}</td>
+          <td class="num nowrap strong">{{ rest|money(currency_code) }}</td>
+          <td><span class="badge badge-{{ badge_classes.get(inv.status, inv.status) }}">{{ status_labels.get(inv.status, inv.status) }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif q or status %}
+  {{ m.empty_state("Aucune facture fournisseur trouvée", "Aucune facture fournisseur ne correspond à ces filtres.") }}
+  {% else %}
+  {{ m.empty_state("Aucune facture fournisseur enregistrée", "Enregistrez les factures reçues de vos fournisseurs pour suivre ce qu'il reste à leur payer.") }}
+  {% endif %}
+</section>
+{% endblock %}

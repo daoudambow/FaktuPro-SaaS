@@ -141,8 +141,10 @@ def dashboard():
     )
     recent_logs_params: list = [cid]
     if g.user.get("role") != "admin":
-        # Les dépenses sont réservées aux administrateurs d'entreprise.
-        recent_logs_query += " AND entity != 'depense'"
+        # Les dépenses, fournisseurs et factures fournisseurs sont réservés aux admins.
+        recent_logs_query += (
+            " AND entity NOT IN ('depense', 'fournisseur', 'facture_fournisseur')"
+        )
     recent_logs_query += " ORDER BY id DESC LIMIT 6"
     recent_logs = db.execute(recent_logs_query, recent_logs_params).fetchall()
 
@@ -164,12 +166,18 @@ def dashboard():
         item["pct"] = int(round(item["total"] * 100 / max_total)) if max_total else 0
 
     expenses_month = 0
+    supplier_due = 0
     if g.user.get("role") == "admin":
         month_start = date.today().replace(day=1).isoformat()
         expenses_month = int(db.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM expenses "
             "WHERE company_id = ? AND expense_date >= ? AND expense_date <= ?",
             (cid, month_start, today),
+        ).fetchone()[0] or 0)
+        supplier_due = int(db.execute(
+            "SELECT COALESCE(SUM(amount - amount_paid), 0) FROM supplier_invoices "
+            "WHERE company_id = ? AND status IN ('open', 'partial')",
+            (cid,),
         ).fetchone()[0] or 0)
 
     stats = {
@@ -191,4 +199,5 @@ def dashboard():
         recent_logs=recent_logs,
         monthly=monthly,
         expenses_month=expenses_month,
+        supplier_due=supplier_due,
     )

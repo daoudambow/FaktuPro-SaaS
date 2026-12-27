@@ -1,0 +1,4 @@
+<nav class="tabs" aria-label="Fournisseurs et factures fournisseurs">
+  <a class="tab {{ 'active' if active_tab == 'suppliers' }}" href="{{ url_for('suppliers.index') }}">Liste des fournisseurs</a>
+  <a class="tab {{ 'active' if active_tab == 'invoices' }}" href="{{ url_for('supplier_invoices.index') }}">Factures fournisseurs à payer</a>
+</nav>

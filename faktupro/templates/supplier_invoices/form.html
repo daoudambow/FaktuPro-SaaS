@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Nouvelle facture fournisseur{% endblock %}
+{% block page_title %}Nouvelle facture fournisseur{% endblock %}
+{% block page_subtitle %}Enregistrez une facture reçue d'un fournisseur en tant que brouillon{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('supplier_invoices.index') }}">{{ icon('arrow-left', 17) }} Factures fournisseurs</a>
+{% endblock %}
+
+{% block content %}
+{% set active_tab = 'invoices' %}
+{% include "suppliers/_tabs.html" %}
+
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">Certaines informations sont incomplètes ou invalides. Corrigez les champs signalés ci-dessous.</p>
+</div>
+{% endif %}
+
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">La facture fournisseur est créée en brouillon (statut « Brouillon ») et n'entre dans le total à payer qu'après validation. Aucune dépense, aucun stock et aucune facture client ne sont modifiés.</p>
+</div>
+
+<form method="post" action="{{ url_for('supplier_invoices.create') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations de la facture fournisseur</h2>
+        <p class="card-sub">Montant en devise de base ({{ currency_code }}), sans TVA déductible ni lignes produits.</p>
+      </div>
+    </div>
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="supplier_id">Fournisseur <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('supplier_id') }}" id="supplier_id" name="supplier_id" required>
+          <option value="">— Sélectionner un fournisseur actif —</option>
+          {% for s in suppliers %}
+          <option value="{{ s.id }}" {{ 'selected' if data.supplier_id|string == s.id|string }}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('supplier_id') %}<p class="field-error">{{ errors.get('supplier_id') }}</p>{% else %}<p class="hint">Seuls les fournisseurs actifs sont proposés. <a class="link" href="{{ url_for('suppliers.create') }}">Ajouter un fournisseur</a></p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="supplier_invoice_number">Numéro de facture fournisseur <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('supplier_invoice_number') }}" type="text" id="supplier_invoice_number" name="supplier_invoice_number" value="{{ data.supplier_invoice_number }}" maxlength="80" placeholder="Ex. FA-2026-0042" required>
+        {% if errors.get('supplier_invoice_number') %}<p class="field-error">{{ errors.get('supplier_invoice_number') }}</p>{% else %}<p class="hint">Un même numéro ne peut pas être enregistré deux fois pour le même fournisseur.</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="issue_date">Date de facture <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('issue_date') }}" type="date" id="issue_date" name="issue_date" value="{{ data.issue_date }}" required>
+        {% if errors.get('issue_date') %}<p class="field-error">{{ errors.get('issue_date') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="due_date">Date d'échéance <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('due_date') }}" type="date" id="due_date" name="due_date" value="{{ data.due_date }}" required>
+        {% if errors.get('due_date') %}<p class="field-error">{{ errors.get('due_date') }}</p>{% else %}<p class="hint">Égale ou postérieure à la date de facture.</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="amount">Montant total ({{ currency_code }}) <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('amount') }}" type="number" id="amount" name="amount" value="{{ data.amount }}" min="0" step="{{ currency_code|step }}" inputmode="{{ currency_code|inputmode }}" placeholder="0" required>
+        {% if errors.get('amount') %}<p class="field-error">{{ errors.get('amount') }}</p>{% else %}<p class="hint">Montant strictement positif en devise de base ({{ currency_code }}).</p>{% endif %}
+      </div>
+
+      <div class="field field-full">
+        <label for="notes">Notes <span class="muted small">(facultatif)</span></label>
+        <textarea class="input textarea {{ 'input-error' if errors.get('notes') }}" id="notes" name="notes" rows="3" maxlength="500">{{ data.notes }}</textarea>
+        {% if errors.get('notes') %}<p class="field-error">{{ errors.get('notes') }}</p>{% endif %}
+      </div>
+    </div>
+
+    <div class="form-actions form-actions-sticky">
+      <a class="btn btn-ghost" href="{{ url_for('supplier_invoices.index') }}">Annuler</a>
+      <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Enregistrer le brouillon</button>
+    </div>
+  </section>
+</form>
+{% endblock %}

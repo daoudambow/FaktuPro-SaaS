@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Fournisseurs{% endblock %}
+{% block page_title %}Fournisseurs{% endblock %}
+{% block page_subtitle %}Personnes et sociétés à qui vous achetez des marchandises ou services{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('suppliers.create') }}">{{ icon('plus', 17) }} Nouveau fournisseur</a>
+{% endblock %}
+
+{% block content %}
+{% set active_tab = 'suppliers' %}
+{% include "suppliers/_tabs.html" %}
+
+<section class="card">
+  <form class="toolbar toolbar-wrap" method="get" action="{{ url_for('suppliers.index') }}" role="search">
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, téléphone ou identifiant fiscal…" aria-label="Rechercher un fournisseur">
+    </span>
+    <button class="btn btn-secondary" type="submit">{{ icon('search', 16) }} Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('suppliers.index') }}">Réinitialiser</a>{% endif %}
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Liste des fournisseurs</h2>
+      <p class="card-sub">{{ suppliers|length }} fournisseur{{ 's' if suppliers|length != 1 }} — reste à payer en devise de base ({{ currency_code }})</p>
+    </div>
+  </div>
+
+  {% if suppliers %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Fournisseur</th>
+          <th>Téléphone</th>
+          <th>E-mail</th>
+          <th class="num">Reste à payer</th>
+          <th>Statut</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in suppliers %}
+        <tr>
+          <td>
+            <a class="link strong" href="{{ url_for('suppliers.detail', supplier_id=s.id) }}">{{ s.name }}</a>
+            {% if s.contact_name %}<div class="muted small">{{ s.contact_name }}</div>{% endif %}
+          </td>
+          <td>{{ s.phone or '—' }}</td>
+          <td>{{ s.email or '—' }}</td>
+          <td class="num nowrap strong">{{ s.amount_due|money(currency_code) }}</td>
+          <td>
+            {% if s.is_active %}
+            <span class="badge badge-paid">Actif</span>
+            {% else %}
+            <span class="badge badge-draft">Désactivé</span>
+            {% endif %}
+          </td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('suppliers.edit', supplier_id=s.id) }}">{{ icon('edit', 15) }} Modifier</a>
+              <form method="post" action="{{ url_for('suppliers.toggle_active', supplier_id=s.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-ghost btn-sm">{{ 'Réactiver' if not s.is_active else 'Désactiver' }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif q %}
+  {{ m.empty_state("Aucun fournisseur trouvé", "Aucun fournisseur ne correspond à cette recherche.") }}
+  {% else %}
+  {{ m.empty_state("Aucun fournisseur enregistré", "Ajoutez vos fournisseurs pour suivre les factures reçues et ce qu'il reste à leur payer.") }}
+  {% endif %}
+</section>
+{% endblock %}

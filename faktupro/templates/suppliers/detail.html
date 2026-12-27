@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}{{ supplier.name }}{% endblock %}
+{% block page_title %}{{ supplier.name }}{% endblock %}
+{% block page_subtitle %}Fiche fournisseur{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('suppliers.index') }}">{{ icon('arrow-left', 17) }} Fournisseurs</a>
+<a class="btn btn-secondary" href="{{ url_for('suppliers.edit', supplier_id=supplier.id) }}">{{ icon('edit', 17) }} Modifier</a>
+<a class="btn btn-primary" href="{{ url_for('supplier_invoices.create', supplier_id=supplier.id) }}">{{ icon('plus', 17) }} Nouvelle facture fournisseur</a>
+{% endblock %}
+
+{% block content %}
+{% set active_tab = 'suppliers' %}
+{% include "suppliers/_tabs.html" %}
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>{{ supplier.name }} {% if supplier.is_active %}<span class="badge badge-paid">Actif</span>{% else %}<span class="badge badge-draft">Désactivé</span>{% endif %}</h2>
+      <p class="card-sub">Fournisseur enregistré le {{ supplier.created_at|datetimefr }}</p>
+    </div>
+    <form method="post" action="{{ url_for('suppliers.toggle_active', supplier_id=supplier.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-ghost">{{ 'Réactiver le fournisseur' if not supplier.is_active else 'Désactiver le fournisseur' }}</button>
+    </form>
+  </div>
+
+  <dl class="summary-list">
+    <div><dt>Contact</dt><dd>{{ supplier.contact_name or '—' }}</dd></div>
+    <div><dt>Téléphone</dt><dd>{{ supplier.phone or '—' }}</dd></div>
+    <div><dt>E-mail</dt><dd>{{ supplier.email or '—' }}</dd></div>
+    <div><dt>Adresse</dt><dd>{{ supplier.address or '—' }}</dd></div>
+    <div><dt>Identifiant fiscal / NINEA</dt><dd>{{ supplier.tax_id or '—' }}</dd></div>
+    <div><dt>Reste à payer à ce fournisseur</dt><dd><strong>{{ due_total|money(currency_code) }}</strong></dd></div>
+    {% if supplier.notes %}<div><dt>Notes internes</dt><dd>{{ supplier.notes }}</dd></div>{% endif %}
+  </dl>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Factures fournisseurs récentes</h2>
+      <p class="card-sub">{{ invoices|length }} facture{{ 's' if invoices|length != 1 }} — reste à payer : {{ due_total|money(currency_code) }}</p>
+    </div>
+    <a class="link" href="{{ url_for('supplier_invoices.index', q=supplier.name) }}">Voir dans les factures fournisseurs</a>
+  </div>
+  {% if invoices %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>N° facture fournisseur</th>
+          <th>Date d'émission</th>
+          <th>Date d'échéance</th>
+          <th class="num">Montant total</th>
+          <th class="num">Déjà payé</th>
+          <th class="num">Reste à payer</th>
+          <th>Statut</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inv in invoices %}
+        {% set rest = inv.amount - inv.amount_paid %}
+        <tr>
+          <td><a class="link strong" href="{{ url_for('supplier_invoices.detail', invoice_id=inv.id) }}">{{ inv.supplier_invoice_number }}</a></td>
+          <td class="nowrap">{{ inv.issue_date|datefr }}</td>
+          <td class="nowrap">
+            {{ inv.due_date|datefr }}
+            {% if inv.status in ('open', 'partial') and inv.due_date < today_iso %}<span class="badge badge-cancelled">En retard</span>{% endif %}
+          </td>
+          <td class="num nowrap">{{ inv.amount|money(currency_code) }}</td>
+          <td class="num nowrap">{{ inv.amount_paid|money(currency_code) }}</td>
+          <td class="num nowrap strong">{{ rest|money(currency_code) }}</td>
+          <td><span class="badge badge-{{ badge_classes.get(inv.status, inv.status) }}">{{ status_labels.get(inv.status, inv.status) }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucune facture fournisseur", "Enregistrez une facture reçue de ce fournisseur pour suivre ce qu'il reste à payer.") }}
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Facture fournisseur {{ invoice.supplier_invoice_number }}{% endblock %}
+{% block page_title %}Facture fournisseur {{ invoice.supplier_invoice_number }}{% endblock %}
+{% block page_subtitle %}{{ invoice.supplier_name }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('supplier_invoices.index') }}">{{ icon('arrow-left', 17) }} Factures fournisseurs</a>
+{% if invoice.status == 'draft' %}
+<form method="post" action="{{ url_for('supplier_invoices.validate', invoice_id=invoice.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Valider la facture (À payer)</button>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+{% set active_tab = 'invoices' %}
+{% include "suppliers/_tabs.html" %}
+
+{% if overdue %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-triangle', 18) }}</span>
+  <p class="alert-text">Cette facture fournisseur est en retard : l'échéance du {{ invoice.due_date|datefr }} est dépassée et il reste {{ remaining|money(currency_code) }} à payer.</p>
+</div>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>
+        {{ invoice.supplier_invoice_number }}
+        <span class="badge badge-{{ badge_classes.get(invoice.status, invoice.status) }}">{{ status_labels.get(invoice.status, invoice.status) }}</span>
+        {% if overdue %}<span class="badge badge-cancelled">En retard</span>{% endif %}
+      </h2>
+      <p class="card-sub">Fournisseur : <a class="link" href="{{ url_for('suppliers.detail', supplier_id=invoice.supplier_id) }}">{{ invoice.supplier_name }}</a></p>
+    </div>
+    <div class="row-actions">
+      {% if invoice.status == 'draft' %}
+      <form method="post" action="{{ url_for('supplier_invoices.validate', invoice_id=invoice.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-primary btn-sm">{{ icon('check-circle', 15) }} Valider</button>
+      </form>
+      <form method="post" action="{{ url_for('supplier_invoices.delete', invoice_id=invoice.id) }}" data-confirm="Supprimer définitivement ce brouillon de facture fournisseur ?" data-confirm-variant="danger" data-confirm-ok="Supprimer">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-danger-ghost btn-sm">{{ icon('trash', 15) }} Supprimer le brouillon</button>
+      </form>
+      {% elif invoice.status in ('open', 'partial') and invoice.amount_paid == 0 %}
+      <form method="post" action="{{ url_for('supplier_invoices.cancel', invoice_id=invoice.id) }}" data-confirm="Annuler cette facture fournisseur ? Elle ne sera plus comptée dans le total à payer." data-confirm-variant="danger" data-confirm-ok="Annuler la facture">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-danger-ghost btn-sm">{{ icon('ban', 15) }} Annuler la facture</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <dl class="summary-list">
+    <div><dt>Fournisseur</dt><dd>{{ invoice.supplier_name }}</dd></div>
+    <div><dt>Numéro de facture fournisseur</dt><dd>{{ invoice.supplier_invoice_number }}</dd></div>
+    <div><dt>Date de facture</dt><dd>{{ invoice.issue_date|datefr }}</dd></div>
+    <div><dt>Date d'échéance</dt><dd>{{ invoice.due_date|datefr }}</dd></div>
+    <div><dt>Montant total</dt><dd><strong>{{ invoice.amount|money(currency_code) }}</strong></dd></div>
+    <div><dt>Déjà payé</dt><dd>{{ invoice.amount_paid|money(currency_code) }}</dd></div>
+    <div><dt>Reste à payer</dt><dd><strong>{{ remaining|money(currency_code) }}</strong></dd></div>
+    <div><dt>Statut</dt><dd>{{ status_labels.get(invoice.status, invoice.status) }}</dd></div>
+    {% if invoice.notes %}<div><dt>Notes</dt><dd>{{ invoice.notes }}</dd></div>{% endif %}
+    <div><dt>Enregistrée par</dt><dd>{{ invoice.creator_name or '—' }}</dd></div>
+  </dl>
+</section>
+
+{% if invoice.status in ('open', 'partial') %}
+<section class="card" id="paiements">
+  <div class="card-head">
+    <div>
+      <h2>Ajouter un paiement fournisseur</h2>
+      <p class="card-sub">Saisie manuelle d'une sortie d'argent. Reste à payer : {{ remaining|money(currency_code) }}. Aucun transfert n'est effectué automatiquement.</p>
+    </div>
+  </div>
+
+  <form method="post" action="{{ url_for('supplier_invoices.add_payment', invoice_id=invoice.id) }}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="field">
+        <label for="amount">Montant payé ({{ currency_code }}) <span class="req">*</span></label>
+        <input class="input" type="number" id="amount" name="amount" value="{{ remaining_input }}" min="0" max="{{ remaining_input }}" step="{{ currency_code|step }}" inputmode="{{ currency_code|inputmode }}" required>
+        <p class="hint">Ne peut pas dépasser le reste à payer.</p>
+      </div>
+      <div class="field">
+        <label for="payment_date">Date du paiement <span class="req">*</span></label>
+        <input class="input" type="date" id="payment_date" name="payment_date" value="{{ today_iso }}" required>
+      </div>
+      <div class="field">
+        <label for="payment_method">Moyen de paiement <span class="req">*</span></label>
+        <select class="input select" id="payment_method" name="payment_method" required>
+          {% for method in payment_methods %}
+          <option value="{{ method }}" {{ 'selected' if method == default_method }}>{{ method }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="reference">Référence <span class="muted small">(facultatif)</span></label>
+        <input class="input" type="text" id="reference" name="reference" maxlength="100" placeholder="N° de reçu, chèque, transfert…">
+      </div>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{ icon('payment', 17) }} Enregistrer le paiement</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
+<section class="card" id="historique-paiements">
+  <div class="card-head">
+    <div>
+      <h2>Paiements enregistrés</h2>
+      <p class="card-sub">{{ payments|length }} paiement{{ 's' if payments|length != 1 }} — Total payé : {{ invoice.amount_paid|money(currency_code) }}</p>
+    </div>
+  </div>
+  {% if payments %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th class="num">Montant</th>
+          <th>Moyen de paiement</th>
+          <th>Référence</th>
+          <th>Enregistré par</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in payments %}
+        <tr>
+          <td class="nowrap">{{ p.payment_date|datefr }}</td>
+          <td class="num nowrap strong">{{ p.amount|money(currency_code) }}</td>
+          <td>{{ p.payment_method }}</td>
+          <td>{{ p.reference or '—' }}</td>
+          <td>{{ p.creator_name or '—' }}</td>
+          <td class="actions-col">
+            {% if invoice.status != 'cancelled' %}
+            <form method="post" action="{{ url_for('supplier_invoices.delete_payment', payment_id=p.id) }}" data-confirm="Supprimer ce paiement fournisseur de {{ p.amount|money(currency_code) }} ? Le reste à payer et le statut de la facture seront recalculés." data-confirm-variant="danger" data-confirm-ok="Supprimer le paiement">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer le paiement" aria-label="Supprimer le paiement">{{ icon('trash', 15) }}</button>
+            </form>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucun paiement enregistré", "Ajoutez un paiement partiel ou complet lorsque vous avez payé ce fournisseur.") }}
+  {% endif %}
+</section>
+{% endblock %}

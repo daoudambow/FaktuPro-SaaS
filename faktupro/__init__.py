@@ -165,6 +165,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .products import bp as products_bp
     from .reports import bp as reports_bp
     from .stock import bp as stock_bp
+    from .suppliers import (
+        supplier_invoices_bp,
+        suppliers_bp,
+    )
 
     from .reminders import bp as reminders_bp
 
@@ -181,6 +185,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(quotes_bp)
     app.register_blueprint(payments_bp)
     app.register_blueprint(expenses_bp)
+    app.register_blueprint(suppliers_bp)
+    app.register_blueprint(supplier_invoices_bp)
     app.register_blueprint(reports_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(billing_bp)

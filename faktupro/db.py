@@ -20,6 +20,7 @@ PG_TABLES_WITH_ID = {
     "users", "companies", "memberships", "subscriptions", "billing_transactions",
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
     "quotes", "quote_items", "expenses", "credit_approvals", "stock_movements",
+    "suppliers", "supplier_invoices", "supplier_payments",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
     "user_backup_codes",
 }
@@ -582,6 +583,81 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_stock_movements_company_created "
             "ON stock_movements(company_id, created_at)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS suppliers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                contact_name TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                address TEXT NOT NULL DEFAULT '',
+                tax_id TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_suppliers_company "
+            "ON suppliers(company_id, name COLLATE NOCASE)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS supplier_invoices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+                supplier_invoice_number TEXT NOT NULL,
+                issue_date TEXT NOT NULL,
+                due_date TEXT NOT NULL,
+                amount INTEGER NOT NULL CHECK (amount > 0),
+                amount_paid INTEGER NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+                status TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft', 'open', 'partial', 'paid', 'cancelled')),
+                notes TEXT NOT NULL DEFAULT '',
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                CHECK (amount_paid <= amount)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_supplier_invoices_company_supplier "
+            "ON supplier_invoices(company_id, supplier_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_supplier_invoices_company_status_due "
+            "ON supplier_invoices(company_id, status, due_date)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS supplier_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                supplier_invoice_id INTEGER NOT NULL REFERENCES supplier_invoices(id) ON DELETE CASCADE,
+                supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+                amount INTEGER NOT NULL CHECK (amount > 0),
+                payment_method TEXT NOT NULL,
+                payment_date TEXT NOT NULL,
+                reference TEXT NOT NULL DEFAULT '',
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_invoice "
+            "ON supplier_payments(company_id, supplier_invoice_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date "
+            "ON supplier_payments(company_id, supplier_id, payment_date)"
+        )
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -716,6 +792,81 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_stock_movements_company_created "
         "ON stock_movements(company_id, created_at)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS suppliers (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            contact_name TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            email TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            tax_id TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_suppliers_company "
+        "ON suppliers(company_id, LOWER(name))"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS supplier_invoices (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            supplier_id BIGINT NOT NULL REFERENCES suppliers(id),
+            supplier_invoice_number TEXT NOT NULL,
+            issue_date TEXT NOT NULL,
+            due_date TEXT NOT NULL,
+            amount BIGINT NOT NULL CHECK (amount > 0),
+            amount_paid BIGINT NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'open', 'partial', 'paid', 'cancelled')),
+            notes TEXT NOT NULL DEFAULT '',
+            created_by BIGINT,
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            CHECK (amount_paid <= amount)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_supplier_invoices_company_supplier "
+        "ON supplier_invoices(company_id, supplier_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_supplier_invoices_company_status_due "
+        "ON supplier_invoices(company_id, status, due_date)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS supplier_payments (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            supplier_invoice_id BIGINT NOT NULL REFERENCES supplier_invoices(id) ON DELETE CASCADE,
+            supplier_id BIGINT NOT NULL REFERENCES suppliers(id),
+            amount BIGINT NOT NULL CHECK (amount > 0),
+            payment_method TEXT NOT NULL,
+            payment_date TEXT NOT NULL,
+            reference TEXT NOT NULL DEFAULT '',
+            created_by BIGINT,
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_invoice "
+        "ON supplier_payments(company_id, supplier_invoice_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date "
+        "ON supplier_payments(company_id, supplier_id, payment_date)"
     )
 
 
