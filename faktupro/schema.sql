@@ -1,4 +1,4 @@
-﻿-- FaktuPro SaaS — schéma SQLite multi-entreprises (PRAGMA gérés par db.py)
+-- FaktuPro SaaS — schéma SQLite multi-entreprises (PRAGMA gérés par db.py)
 
 CREATE TABLE IF NOT EXISTS plans (
     code TEXT PRIMARY KEY,

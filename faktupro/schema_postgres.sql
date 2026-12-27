@@ -1,4 +1,4 @@
-﻿-- FaktuPro SaaS — schéma PostgreSQL 15+ (cible de migration, voir tools/migrate_sqlite_to_postgres.py)
+-- FaktuPro SaaS — schéma PostgreSQL 15+ (cible de migration, voir tools/migrate_sqlite_to_postgres.py)
 -- Les horodatages restent stockés en texte UTC "YYYY-MM-DD HH:MM:SS" pour rester compatibles
 -- avec les requêtes applicatives existantes.
 

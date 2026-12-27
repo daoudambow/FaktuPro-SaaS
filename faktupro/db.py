@@ -1028,7 +1028,7 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
 def _init_postgres(dsn: str, reset: bool = False) -> None:
     import psycopg
 
-    schema = SCHEMA_POSTGRES_PATH.read_text(encoding="utf-8")
+    schema = SCHEMA_POSTGRES_PATH.read_text(encoding="utf-8-sig")
     # Verrou consultatif transactionnel (compatible pooler Neon/PgBouncer) :
     # deux workers Gunicorn peuvent démarrer en même temps.
     with psycopg.connect(dsn, connect_timeout=20, autocommit=False, prepare_threshold=None) as raw:
