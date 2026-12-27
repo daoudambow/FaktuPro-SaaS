@@ -4,9 +4,11 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import current_app, g, request
 
@@ -87,6 +89,38 @@ def clean_line(value, max_len: int = 200) -> str:
 def clean_text(value, max_len: int = 2000) -> str:
     text = str(value if value is not None else "")
     return text.strip()[:max_len]
+
+
+def normalize_whatsapp_phone(phone) -> str | None:
+    """Retourne un numéro international sans `+` ni `00` pour wa.me, ou None si incertain."""
+    if phone is None:
+        return None
+    text = unicodedata.normalize("NFKD", str(phone)).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[\s.\-()/]+", "", text.strip())
+    if not text:
+        return None
+    if text.startswith("+"):
+        digits = text[1:]
+        return digits if re.fullmatch(r"[1-9]\d{7,14}", digits) else None
+    if text.startswith("00"):
+        digits = text[2:]
+        return digits if re.fullmatch(r"[1-9]\d{7,14}", digits) else None
+    if not re.fullmatch(r"\d+", text):
+        return None
+    if len(text) == 9 and text[0] in ("3", "7"):
+        return "221" + text
+    if len(text) == 12 and text.startswith("221"):
+        return text
+    return None
+
+
+def build_whatsapp_url(phone, text: str) -> str:
+    """Construit un lien wa.me avec le texte encodé (destinataire générique si numéro inconnu)."""
+    digits = normalize_whatsapp_phone(phone)
+    encoded = quote(str(text or ""), safe="")
+    if digits:
+        return f"https://wa.me/{digits}?text={encoded}"
+    return f"https://wa.me/?text={encoded}"
 
 
 def parse_int(value, minimum: int | None = None, maximum: int | None = None):

@@ -35,8 +35,10 @@ from .utils import (
     active_currency_code,
     active_currency_decimals,
     add_days,
+    build_whatsapp_url,
     clean_line,
     clean_text,
+    format_datefr,
     get_settings,
     log_activity,
     parse_amount,
@@ -71,6 +73,36 @@ class _CreditLimitExceeded(PermissionError):
 def _safe_prefix(raw: str) -> str:
     prefix = re.sub(r"[^A-Z0-9]", "", str(raw or "FAC").upper())[:10]
     return prefix or "FAC"
+
+
+def _build_whatsapp_reminder(invoice: dict, remaining: int, company_name: str) -> tuple[str, str]:
+    """Prépare le texte et le lien wa.me d'une relance manuelle (aucune écriture en base)."""
+    client_name = clean_line(invoice.get("client_name"), 160)
+    client_company = clean_line(invoice.get("client_company"), 160)
+    if client_company and client_company != client_name:
+        greeting = f"{client_name} ({client_company})" if client_name else client_company
+    else:
+        greeting = client_name or client_company or "Madame, Monsieur"
+    currency_code = invoice.get("currency_code") or active_currency_code()
+    total_text = format_money(invoice.get("total", 0), currency_code)
+    paid_text = format_money(invoice.get("amount_paid", 0), currency_code)
+    remaining_text = format_money(max(0, int(remaining or 0)), currency_code)
+    due_date_text = format_datefr(invoice.get("due_date"))
+    number = clean_line(invoice.get("number"), 80)
+    issuer = clean_line(company_name, 160) or "—"
+    text = (
+        f"Bonjour {greeting},\n\n"
+        f"Sauf erreur de notre part, notre facture n° {number} "
+        f"(date d'échéance : {due_date_text}) est en attente de règlement.\n"
+        f"- Montant total : {total_text}\n"
+        f"- Déjà réglé : {paid_text}\n"
+        f"- Reste à régler : {remaining_text}\n\n"
+        "Merci de nous faire parvenir votre règlement ou de nous confirmer votre date de paiement. "
+        "N'hésitez pas à nous contacter pour toute question.\n\n"
+        "Cordialement,\n"
+        f"{issuer}"
+    )
+    return build_whatsapp_url(invoice.get("client_phone"), text), text
 
 
 def _compute_totals(items: list[dict], discount: int, tax_rate: float) -> dict:
@@ -655,8 +687,15 @@ def detail(invoice_id: int):
         and valid_approval is None
     )
 
-    invoice, _ = snapshot.apply(invoice)
+    invoice, invoice_settings = snapshot.apply(invoice, get_settings(db))
     remaining = max(0, invoice["total"] - invoice["amount_paid"])
+    wa_reminder_url = ""
+    wa_reminder_text = ""
+    if invoice["status"] in ("sent", "partial"):
+        company_name = invoice_settings.get("company_name") or (g.company["name"] if g.company else "")
+        wa_reminder_url, wa_reminder_text = _build_whatsapp_reminder(
+            invoice, remaining, company_name
+        )
     return render_template(
         "invoices/detail.html",
         invoice=invoice,
@@ -678,6 +717,8 @@ def detail(invoice_id: int):
         today=today_iso(),
         currency_decimals=currency_decimals(invoice["currency_code"]),
         payment_token=secrets.token_urlsafe(32),
+        wa_reminder_url=wa_reminder_url,
+        wa_reminder_text=wa_reminder_text,
     )
 
 

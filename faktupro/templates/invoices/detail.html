@@ -184,6 +184,32 @@
   </div>
 </div>
 
+{% if invoice.status in ('sent', 'partial') and wa_reminder_url %}
+{% set wa_generic = wa_reminder_url.startswith('https://wa.me/?text=') %}
+<section class="card" id="relance-whatsapp">
+  <div class="card-head">
+    <div>
+      <h2>Relance WhatsApp (envoi manuel)</h2>
+      <p class="card-sub">Relance assistée manuelle : Reglano prépare le message, vous vérifiez puis envoyez depuis votre application WhatsApp.</p>
+    </div>
+  </div>
+  <div class="alert alert-info alert-inline" role="note">
+    <span class="alert-icon">{{ icon('phone', 18) }}</span>
+    <p class="alert-text">WhatsApp s'ouvre avec le message prêt : vérifiez-le puis cliquez sur Envoyer dans WhatsApp.</p>
+  </div>
+  {% if wa_generic %}
+  <p class="muted small">Numéro du client non détecté : vous choisirez le destinataire dans WhatsApp.</p>
+  {% endif %}
+  <div class="form-actions">
+    <a class="btn btn-primary" href="{{ wa_reminder_url }}" target="_blank" rel="noopener noreferrer">{{ icon('send', 16) }} Relancer par WhatsApp</a>
+  </div>
+  <div class="field">
+    <label for="wa_reminder_text">Texte à copier manuellement si vous préférez</label>
+    <textarea class="input textarea" id="wa_reminder_text" rows="5" readonly>{{ wa_reminder_text }}</textarea>
+  </div>
+</section>
+{% endif %}
+
 <section class="card" id="approbation-credit">
   <div class="card-head">
     <div>
