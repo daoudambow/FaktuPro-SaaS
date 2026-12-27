@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Stock{% endblock %}
+{% block page_title %}Stock{% endblock %}
+{% block page_subtitle %}{{ total }} mouvement{{ 's' if total != 1 }} de stock enregistré{{ 's' if total != 1 }}{% endblock %}
+
+{% block content %}
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">Le stock affiché sur les produits reste le stock actuel. L'historique détaille les mouvements enregistrés.</p>
+</div>
+
+<section class="card">
+  <form class="toolbar toolbar-wrap" method="get" action="{{ url_for('stock.index') }}" role="search">
+    <select class="input select" name="product_id" aria-label="Filtrer par produit">
+      <option value="">Tous les produits</option>
+      {% for p in products %}
+      <option value="{{ p.id }}" {{ 'selected' if product_filter == p.id }}>{{ p.name }}{% if p.is_service %} (service){% endif %}</option>
+      {% endfor %}
+    </select>
+    <select class="input select" name="movement_type" aria-label="Filtrer par type de mouvement">
+      <option value="">Tous les types</option>
+      {% for key in movement_types %}
+      <option value="{{ key }}" {{ 'selected' if movement_type == key }}>{{ movement_type_labels[key] }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-secondary" type="submit">{{ icon('search', 16) }} Filtrer</button>
+    {% if product_filter or movement_type %}
+    <a class="btn btn-ghost" href="{{ url_for('stock.index') }}">Réinitialiser</a>
+    {% endif %}
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Historique des mouvements</h2>
+      <p class="card-sub">Chaque ligne correspond à une variation réelle du stock, enregistrée avec le stock restant après opération.</p>
+    </div>
+  </div>
+
+  {% if movements %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Date / heure</th>
+          <th>Produit</th>
+          <th>Type</th>
+          <th class="num">Quantité</th>
+          <th class="num">Stock après</th>
+          <th>Facture</th>
+          <th>Utilisateur</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for mv in movements %}
+        <tr>
+          <td class="nowrap">{{ mv.created_at|datetimefr }}</td>
+          <td>
+            {% if mv.current_product_id %}
+            <a class="link strong" href="{{ url_for('products.edit', product_id=mv.product_id) }}">{{ mv.product_label }}</a>
+            {% else %}
+            <span class="strong">{{ mv.product_label }}</span>
+            {% endif %}
+          </td>
+          <td>{{ movement_type_labels.get(mv.movement_type, mv.movement_type) }}</td>
+          <td class="num nowrap">
+            <span class="badge {{ 'badge-paid' if mv.quantity_delta > 0 else 'badge-cancelled' }}">{% if mv.quantity_delta > 0 %}+{{ mv.quantity_delta }}{% else %}{{ mv.quantity_delta }}{% endif %}</span>
+          </td>
+          <td class="num nowrap">{{ mv.stock_after }}</td>
+          <td class="nowrap">
+            {% if mv.invoice_id and mv.invoice_number %}
+            <a class="link" href="{{ url_for('invoices.detail', invoice_id=mv.invoice_id) }}">{{ mv.invoice_number }}</a>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if mv.user_name %}
+            <div>{{ mv.user_name }}</div>
+            {% if mv.user_email %}<div class="muted small">{{ mv.user_email }}</div>{% endif %}
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td>{{ mv.note or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {{ m.pager(page, pages, prev_url, next_url) }}
+  </div>
+  {% endif %}
+  {% elif product_filter or movement_type %}
+  {{ m.empty_state("Aucun mouvement trouvé", "Aucun mouvement de stock ne correspond à ces critères de filtrage.") }}
+  {% else %}
+  {{ m.empty_state("Aucun mouvement de stock enregistré", "Les créations de produits stockés, ajustements manuels, validations et annulations de factures apparaîtront ici.") }}
+  {% endif %}
+</section>
+
+{% if g.user.role == 'admin' %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Enregistrer une entrée ou un ajustement de stock</h2>
+      <p class="card-sub">Le stock du produit et l'historique sont mis à jour dans la même transaction. Le stock ne peut jamais devenir négatif.</p>
+    </div>
+  </div>
+  {% if stockable_products %}
+  <form method="post" action="{{ url_for('stock.adjust') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="field">
+        <label for="adjust_product_id">Produit <span class="req">*</span></label>
+        <select class="input select" id="adjust_product_id" name="product_id" required>
+          {% for p in stockable_products %}
+          <option value="{{ p.id }}" {{ 'selected' if product_filter == p.id }}>{{ p.name }} (stock actuel : {{ p.stock }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="adjust_direction">Sens <span class="req">*</span></label>
+        <select class="input select" id="adjust_direction" name="direction" required>
+          <option value="in">Entrée de stock</option>
+          <option value="out">Sortie de stock</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="adjust_quantity">Quantité <span class="req">*</span></label>
+        <input class="input" type="number" id="adjust_quantity" name="quantity" min="1" step="1" inputmode="numeric" placeholder="Ex. 10" required>
+      </div>
+      <div class="field field-full">
+        <label for="adjust_note">Motif <span class="req">*</span></label>
+        <input class="input" type="text" id="adjust_note" name="note" maxlength="300" placeholder="Ex. Réception fournisseur, inventaire, casse…" required>
+        <p class="hint">Obligatoire, 300 caractères maximum. Ce motif figure dans l'historique.</p>
+      </div>
+      <div class="field field-full">
+        <button type="submit" class="btn btn-primary">{{ icon('plus', 17) }} Enregistrer l'ajustement</button>
+      </div>
+    </div>
+  </form>
+  {% else %}
+  <p class="muted">Aucun produit stockable actif dans cette entreprise.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

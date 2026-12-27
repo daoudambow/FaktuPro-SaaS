@@ -28,6 +28,7 @@ from .currency import (
 )
 from .db import get_db
 from .decorators import admin_required, login_required
+from .stock import record_stock_movement
 from .utils import (
     PAYMENT_METHODS,
     STATUS_LABELS,
@@ -852,6 +853,19 @@ def validate(invoice_id: int):
                 )
                 if updated.rowcount != 1:
                     raise ValueError("stock insuffisant")
+                stock_row = db.execute(
+                    "SELECT stock FROM products WHERE id = ? AND company_id = ?",
+                    (product["id"], cid),
+                ).fetchone()
+                if not stock_row:
+                    raise ValueError("stock insuffisant")
+                record_stock_movement(
+                    db, cid, product["id"], product["name"], "invoice_sale",
+                    -int(qty), int(stock_row["stock"]),
+                    invoice_id=invoice_id,
+                    note=f"Validation facture {invoice['number']}",
+                    created_by=g.user["id"],
+                )
             updated_invoice = db.execute(
                 "UPDATE invoices SET status = 'sent', sent_at = datetime('now'), updated_at = datetime('now') "
                 "WHERE id = ? AND company_id = ? AND status = 'draft'",
@@ -955,15 +969,29 @@ def cancel(invoice_id: int):
         if invoice["status"] in ("sent", "partial"):
             for row in rows:
                 product = db.execute(
-                    "SELECT is_service FROM products WHERE id = ? AND company_id = ?",
+                    "SELECT name, is_service FROM products WHERE id = ? AND company_id = ?",
                     (row["product_id"], cid),
                 ).fetchone()
                 if product and not product["is_service"]:
-                    db.execute(
+                    restored = db.execute(
                         "UPDATE products SET stock = stock + ?, updated_at = datetime('now') "
                         "WHERE id = ? AND company_id = ?",
                         (row["qty"], row["product_id"], cid),
                     )
+                    if restored.rowcount != 1:
+                        continue
+                    stock_row = db.execute(
+                        "SELECT stock FROM products WHERE id = ? AND company_id = ?",
+                        (row["product_id"], cid),
+                    ).fetchone()
+                    if stock_row:
+                        record_stock_movement(
+                            db, cid, row["product_id"], product["name"], "invoice_cancel",
+                            int(row["qty"]), int(stock_row["stock"]),
+                            invoice_id=invoice_id,
+                            note=f"Annulation facture {invoice['number']} — retour en stock",
+                            created_by=g.user["id"],
+                        )
         log_activity(db, "annulation", "facture", invoice_id, f"Facture {invoice['number']} annulée")
     flash(f"Facture {invoice['number']} annulée." + (" Le stock a été restauré." if invoice["status"] in ("sent", "partial") else ""), "success")
     return redirect(url_for("invoices.detail", invoice_id=invoice_id))

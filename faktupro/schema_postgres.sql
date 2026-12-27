@@ -429,3 +429,23 @@ CREATE INDEX IF NOT EXISTS idx_credit_approvals_company_status
     ON credit_approvals(company_id, status);
 CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice
     ON credit_approvals(invoice_id);
+
+CREATE TABLE IF NOT EXISTS stock_movements (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    product_id BIGINT NOT NULL,
+    product_label TEXT NOT NULL,
+    movement_type TEXT NOT NULL
+        CHECK (movement_type IN ('initial', 'adjustment', 'invoice_sale', 'invoice_cancel')),
+    quantity_delta INTEGER NOT NULL CHECK (quantity_delta <> 0),
+    stock_after INTEGER NOT NULL,
+    invoice_id BIGINT,
+    note TEXT DEFAULT '' CHECK (note IS NULL OR length(note) <= 300),
+    created_by BIGINT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_stock_movements_company_product
+    ON stock_movements(company_id, product_id);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_company_created
+    ON stock_movements(company_id, created_at);

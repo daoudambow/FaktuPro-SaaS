@@ -36,6 +36,7 @@ TABLES = [
     "products",
     "invoices",
     "credit_approvals",
+    "stock_movements",
     "invoice_items",
     "payments",
     "activity_log",

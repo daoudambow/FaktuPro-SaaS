@@ -24,7 +24,7 @@ _LAST_CHECK = 0.0
 PG_TABLES = [
     "plans", "currencies", "users", "companies", "expenses", "memberships", "settings",
     "company_currencies", "subscriptions", "billing_transactions", "clients",
-    "products", "invoices", "credit_approvals", "invoice_items", "quotes", "quote_items", "payments", "activity_log",
+    "products", "invoices", "credit_approvals", "stock_movements", "invoice_items", "quotes", "quote_items", "payments", "activity_log",
     "auth_tokens", "invitations", "login_attempts", "email_outbox",
     "schema_migrations", "user_sessions", "user_backup_codes", "totp_pending",
     "branding_files",

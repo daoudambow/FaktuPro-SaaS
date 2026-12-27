@@ -73,6 +73,13 @@
         <input class="input {{ 'input-error' if errors.get('stock_alert') }}" type="number" id="stock_alert" name="stock_alert" value="{{ data.stock_alert }}" min="0" step="1" inputmode="numeric">
         {% if errors.get('stock_alert') %}<p class="field-error">{{ errors.get('stock_alert') }}</p>{% else %}<p class="hint">Une alerte s'affiche dès que le stock atteint ce seuil.</p>{% endif %}
       </div>
+      {% if product %}
+      <div class="field field-full">
+        <label for="stock_note">Motif du changement de stock (facultatif)</label>
+        <input class="input" type="text" id="stock_note" name="stock_note" value="{{ data.stock_note }}" maxlength="300" placeholder="Ex. Inventaire, réception, correction…">
+        <p class="hint">Si le stock change, ce motif est enregistré dans l'historique. Par défaut : « Ajustement manuel via la fiche produit ».</p>
+      </div>
+      {% endif %}
       <div class="field field-full">
         <div class="check-row">
           <label class="checkbox">

@@ -19,7 +19,7 @@ SCHEMA_POSTGRES_PATH = Path(__file__).with_name("schema_postgres.sql")
 PG_TABLES_WITH_ID = {
     "users", "companies", "memberships", "subscriptions", "billing_transactions",
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
-    "quotes", "quote_items", "expenses", "credit_approvals",
+    "quotes", "quote_items", "expenses", "credit_approvals", "stock_movements",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
     "user_backup_codes",
 }
@@ -556,6 +556,32 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice "
             "ON credit_approvals(invoice_id)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stock_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                product_id INTEGER NOT NULL,
+                product_label TEXT NOT NULL,
+                movement_type TEXT NOT NULL
+                    CHECK (movement_type IN ('initial', 'adjustment', 'invoice_sale', 'invoice_cancel')),
+                quantity_delta INTEGER NOT NULL CHECK (quantity_delta <> 0),
+                stock_after INTEGER NOT NULL,
+                invoice_id INTEGER,
+                note TEXT DEFAULT '' CHECK (note IS NULL OR length(note) <= 300),
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_stock_movements_company_product "
+            "ON stock_movements(company_id, product_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_stock_movements_company_created "
+            "ON stock_movements(company_id, created_at)"
+        )
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -664,6 +690,32 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice "
         "ON credit_approvals(invoice_id)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS stock_movements (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            product_id BIGINT NOT NULL,
+            product_label TEXT NOT NULL,
+            movement_type TEXT NOT NULL
+                CHECK (movement_type IN ('initial', 'adjustment', 'invoice_sale', 'invoice_cancel')),
+            quantity_delta INTEGER NOT NULL CHECK (quantity_delta <> 0),
+            stock_after INTEGER NOT NULL,
+            invoice_id BIGINT,
+            note TEXT DEFAULT '' CHECK (note IS NULL OR length(note) <= 300),
+            created_by BIGINT,
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stock_movements_company_product "
+        "ON stock_movements(company_id, product_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stock_movements_company_created "
+        "ON stock_movements(company_id, created_at)"
     )
 
 

@@ -81,6 +81,9 @@
         <span class="nav-count" title="{{ low_stock_count }} alerte(s) de stock">{{ low_stock_count }}</span>
         {% endif %}
       </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('stock.') }}" href="{{ url_for('stock.index') }}">
+        {{ icon('products') }}<span>Stock</span>
+      </a>
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('reports.') }}" href="{{ url_for('reports.index') }}">
         {{ icon('reports') }}<span>Rapports</span>
       </a>

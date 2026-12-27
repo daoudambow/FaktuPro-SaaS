@@ -9,6 +9,7 @@ from .billing import quota_problem
 from .currency import amount_input_value
 from .db import get_db
 from .decorators import login_required
+from .stock import record_stock_movement
 from .utils import (
     active_currency_code,
     active_currency_decimals,
@@ -43,6 +44,9 @@ def _product_form_data(form, decimals: int) -> tuple[dict, dict]:
         "cost": clean_line(form.get("cost"), 30),
         "stock": clean_line(form.get("stock"), 20),
         "stock_alert": clean_line(form.get("stock_alert"), 20),
+        "stock_note": clean_line(
+            form.get("stock_note") or form.get("stock_reason") or "", 300
+        ),
         "is_service": 1 if form.get("is_service") else 0,
         "is_active": 1 if form.get("is_active") else 0,
     }
@@ -141,7 +145,7 @@ def create():
     data = {
         "sku": "", "name": "", "description": "", "category": "", "unit": "pièce",
         "price": "", "cost": "", "stock": "0", "stock_alert": str(default_alert),
-        "is_service": 0, "is_active": 1,
+        "stock_note": "", "is_service": 0, "is_active": 1,
     }
     errors = {}
     if request.method == "POST":
@@ -157,20 +161,28 @@ def create():
             if problem:
                 flash(problem, "error")
                 return redirect(url_for("products.index"))
-            cur = db.execute(
-                """
-                INSERT INTO products (company_id, sku, name, description, category, unit, price, cost, stock,
-                                      stock_alert, is_service, is_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    cid, data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
-                    data["_price"], data["_cost"], data["_stock"], data["_stock_alert"],
-                    data["is_service"], data["is_active"],
-                ),
-            )
-            log_activity(db, "creation", "produit", cur.lastrowid, f"Produit {data['name']}")
-            db.commit()
+            with db:
+                cur = db.execute(
+                    """
+                    INSERT INTO products (company_id, sku, name, description, category, unit, price, cost, stock,
+                                          stock_alert, is_service, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cid, data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
+                        data["_price"], data["_cost"], data["_stock"], data["_stock_alert"],
+                        data["is_service"], data["is_active"],
+                    ),
+                )
+                product_id = cur.lastrowid
+                if not data["is_service"] and data["_stock"] > 0:
+                    record_stock_movement(
+                        db, cid, product_id, data["name"], "initial",
+                        data["_stock"], data["_stock"],
+                        note="Stock initial à la création du produit",
+                        created_by=g.user["id"],
+                    )
+                log_activity(db, "creation", "produit", product_id, f"Produit {data['name']}")
             flash(f"Produit « {data['name']} » ajouté au catalogue.", "success")
             return redirect(url_for("products.index"))
     return render_template(
@@ -201,6 +213,7 @@ def edit(product_id: int):
         "cost": amount_input_value(product["cost"], base_code),
         "stock": str(product["stock"]),
         "stock_alert": str(product["stock_alert"]),
+        "stock_note": "",
         "is_service": product["is_service"],
         "is_active": product["is_active"],
     }
@@ -215,21 +228,31 @@ def edit(product_id: int):
             if dup:
                 errors["sku"] = "Ce code / SKU existe déjà."
         if not errors:
-            db.execute(
-                """
-                UPDATE products SET sku = ?, name = ?, description = ?, category = ?, unit = ?,
-                    price = ?, cost = ?, stock = ?, stock_alert = ?, is_service = ?, is_active = ?,
-                    updated_at = datetime('now')
-                WHERE id = ? AND company_id = ?
-                """,
-                (
-                    data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
-                    data["_price"], data["_cost"], data["_stock"], data["_stock_alert"],
-                    data["is_service"], data["is_active"], product_id, cid,
-                ),
-            )
-            log_activity(db, "modification", "produit", product_id, f"Produit {data['name']}")
-            db.commit()
+            old_stock = int(product["stock"])
+            new_stock = int(data["_stock"])
+            with db:
+                db.execute(
+                    """
+                    UPDATE products SET sku = ?, name = ?, description = ?, category = ?, unit = ?,
+                        price = ?, cost = ?, stock = ?, stock_alert = ?, is_service = ?, is_active = ?,
+                        updated_at = datetime('now')
+                    WHERE id = ? AND company_id = ?
+                    """,
+                    (
+                        data["sku"] or None, data["name"], data["description"], data["category"], data["unit"],
+                        data["_price"], data["_cost"], data["_stock"], data["_stock_alert"],
+                        data["is_service"], data["is_active"], product_id, cid,
+                    ),
+                )
+                if not data["is_service"] and new_stock != old_stock:
+                    reason = data["stock_note"] or "Ajustement manuel via la fiche produit"
+                    record_stock_movement(
+                        db, cid, product_id, data["name"], "adjustment",
+                        new_stock - old_stock, new_stock,
+                        note=reason,
+                        created_by=g.user["id"],
+                    )
+                log_activity(db, "modification", "produit", product_id, f"Produit {data['name']}")
             flash("Produit mis à jour.", "success")
             return redirect(url_for("products.index"))
     return render_template(
