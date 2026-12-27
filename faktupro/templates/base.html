@@ -104,6 +104,9 @@
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('expenses.') }}" href="{{ url_for('expenses.index') }}">
         {{ icon('wallet') }}<span>Dépenses</span>
       </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('credit_approvals.') }}" href="{{ url_for('credit_approvals.index') }}">
+        {{ icon('shield') }}<span>Approbations</span>
+      </a>
       <a class="nav-link {{ 'active' if request.endpoint == 'admin.settings' }}" href="{{ url_for('admin.settings') }}">
         {{ icon('settings') }}<span>Paramètres</span>
       </a>

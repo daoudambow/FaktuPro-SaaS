@@ -7,7 +7,7 @@
 
 {% block topbar_actions %}
 <a class="btn btn-ghost" href="{{ url_for('invoices.index') }}">{{ icon('arrow-left', 17) }} Factures</a>
-{% if invoice.status == 'draft' %}
+{% if invoice.status == 'draft' and not edit_locked %}
 <a class="btn btn-secondary" href="{{ url_for('invoices.edit', invoice_id=invoice.id) }}">{{ icon('edit', 17) }} Modifier</a>
 {% endif %}
 <a class="btn btn-primary" href="{{ url_for('invoices.print_view', invoice_id=invoice.id) }}" target="_blank" rel="noopener">{{ icon('print', 17) }} Imprimer</a>
@@ -20,7 +20,16 @@
     <span class="action-icon action-icon-info">{{ icon('invoice', 20) }}</span>
     <div>
       <strong>Facture en brouillon</strong>
+      {% if edit_locked %}
+      <p class="muted small">La validation décompte le stock des produits et passe la facture au statut « Envoyée ».</p>
+      {% else %}
       <p class="muted small">Modifiable librement. La validation décompte le stock des produits et passe la facture au statut « Envoyée ».</p>
+      {% endif %}
+      {% if pending_approval %}
+      <p class="muted small">Demande d'approbation en attente de l'administrateur.</p>
+      {% elif valid_approval %}
+      <p class="muted small">Crédit exceptionnel approuvé par l'administrateur (peut être validé).</p>
+      {% endif %}
     </div>
   </div>
   <div class="action-buttons">
@@ -28,10 +37,20 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-primary">{{ icon('send', 16) }} Valider la facture</button>
     </form>
+    {% if needs_approval_request %}
+    <form method="post" action="{{ url_for('credit_approvals.request_approval', invoice_id=invoice.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-secondary">{{ icon('shield', 16) }} Demander l'approbation du patron</button>
+    </form>
+    {% endif %}
+    {% if not approvals %}
     <form method="post" action="{{ url_for('invoices.delete', invoice_id=invoice.id) }}" data-confirm="Supprimer définitivement le brouillon {{ invoice.number }} ?" data-confirm-variant="danger" data-confirm-ok="Supprimer">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-danger-ghost">{{ icon('trash', 16) }} Supprimer</button>
     </form>
+    {% else %}
+    <span class="muted small">Suppression désactivée : ce brouillon possède un historique de demandes d'approbation de crédit.</span>
+    {% endif %}
   </div>
 </section>
 {% elif invoice.status == 'cancelled' %}
@@ -164,6 +183,78 @@
     </section>
   </div>
 </div>
+
+<section class="card" id="approbation-credit">
+  <div class="card-head">
+    <div>
+      <h2>Approbation de crédit</h2>
+      <p class="card-sub">Dépassement du plafond de crédit du client</p>
+    </div>
+  </div>
+  {% if invoice.status == 'draft' %}
+    {% if pending_approval %}
+    <div class="alert alert-info alert-inline" role="status">
+      <span class="alert-icon">{{ icon('clock', 18) }}</span>
+      <p class="alert-text">Demande d'approbation en attente de l'administrateur — demandée le {{ pending_approval.requested_at|datetimefr }}{% if pending_approval.requester_name %} par {{ pending_approval.requester_name }}{% endif %}.</p>
+    </div>
+    {% elif valid_approval %}
+    <div class="alert alert-success alert-inline" role="status">
+      <span class="alert-icon">{{ icon('check-circle', 18) }}</span>
+      <p class="alert-text">Crédit exceptionnel approuvé par l'administrateur (peut être validé) — approuvé le {{ valid_approval.decided_at|datetimefr }}{% if valid_approval.decider_name %} par {{ valid_approval.decider_name }}{% endif %}.{% if valid_approval.decision_note %} Commentaire : {{ valid_approval.decision_note }}{% endif %}</p>
+    </div>
+    {% elif latest_approval and latest_approval.status == 'rejected' %}
+    <div class="alert alert-error alert-inline" role="alert">
+      <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+      <p class="alert-text">Dernière demande refusée le {{ latest_approval.decided_at|datetimefr }}{% if latest_approval.decider_name %} par {{ latest_approval.decider_name }}{% endif %}.{% if latest_approval.decision_note %} Motif : {{ latest_approval.decision_note }}{% endif %}</p>
+    </div>
+    {% endif %}
+    {% if credit_limit %}
+    <dl class="summary-list">
+      <div><dt>Encours actuel du client avant cette facture</dt><dd>{{ current_exposure|money }}</dd></div>
+      <div><dt>Plafond autorisé</dt><dd>{{ credit_limit|money }}</dd></div>
+      <div><dt>Nouveau total engagé si cette facture est validée</dt><dd>{{ new_exposure_if_validated|money }}</dd></div>
+    </dl>
+    {% endif %}
+    {% if needs_approval_request %}
+    <div class="form-actions">
+      <form method="post" action="{{ url_for('credit_approvals.request_approval', invoice_id=invoice.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-primary">{{ icon('shield', 16) }} Demander l'approbation du patron</button>
+      </form>
+    </div>
+    {% endif %}
+  {% endif %}
+  {% if approvals %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Statut</th>
+          <th>Demandée le</th>
+          <th>Demandée par</th>
+          <th class="num">Montant du brouillon</th>
+          <th>Décidée le</th>
+          <th>Décidée par</th>
+          <th>Commentaire</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in approvals %}
+        <tr>
+          <td><span class="badge badge-{{ a.status }}">{{ approval_status_labels.get(a.status, a.status) }}</span>{% if a.status == 'approved' and a.consumed_at %} <span class="muted small">(utilisée)</span>{% endif %}</td>
+          <td class="nowrap">{{ a.requested_at|datetimefr }}</td>
+          <td>{{ a.requester_name or '—' }}</td>
+          <td class="num nowrap strong">{{ a.invoice_total|money(invoice.currency_code) }}</td>
+          <td class="nowrap">{{ a.decided_at|datetimefr if a.decided_at else '—' }}</td>
+          <td>{{ a.decider_name or '—' }}</td>
+          <td>{{ a.decision_note or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
 
 <div class="dash-grid dash-grid-wide-left" id="paiements">
   <section class="card">

@@ -388,3 +388,30 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 
 CREATE INDEX IF NOT EXISTS idx_expenses_company_date ON expenses(company_id, expense_date);
+
+CREATE TABLE IF NOT EXISTS credit_approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    invoice_id INTEGER NOT NULL,
+    requested_by INTEGER NOT NULL,
+    requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'rejected')),
+    decided_by INTEGER,
+    decided_at TEXT,
+    decision_note TEXT NOT NULL DEFAULT '',
+    invoice_total INTEGER NOT NULL DEFAULT 0 CHECK (invoice_total >= 0),
+    client_exposure INTEGER NOT NULL DEFAULT 0 CHECK (client_exposure >= 0),
+    fingerprint TEXT NOT NULL,
+    consumed_at TEXT,
+    consumed_by INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_approvals_pending_invoice
+    ON credit_approvals(company_id, invoice_id) WHERE status = 'pending';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_approvals_approved_invoice
+    ON credit_approvals(company_id, invoice_id) WHERE status = 'approved' AND consumed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_credit_approvals_company_status
+    ON credit_approvals(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice
+    ON credit_approvals(invoice_id);

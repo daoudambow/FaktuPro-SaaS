@@ -19,7 +19,7 @@ SCHEMA_POSTGRES_PATH = Path(__file__).with_name("schema_postgres.sql")
 PG_TABLES_WITH_ID = {
     "users", "companies", "memberships", "subscriptions", "billing_transactions",
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
-    "quotes", "quote_items", "expenses",
+    "quotes", "quote_items", "expenses", "credit_approvals",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
     "user_backup_codes",
 }
@@ -518,6 +518,44 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_expenses_company_date "
             "ON expenses(company_id, expense_date)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS credit_approvals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                invoice_id INTEGER NOT NULL,
+                requested_by INTEGER NOT NULL,
+                requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'rejected')),
+                decided_by INTEGER,
+                decided_at TEXT,
+                decision_note TEXT NOT NULL DEFAULT '',
+                invoice_total INTEGER NOT NULL DEFAULT 0 CHECK (invoice_total >= 0),
+                client_exposure INTEGER NOT NULL DEFAULT 0 CHECK (client_exposure >= 0),
+                fingerprint TEXT NOT NULL,
+                consumed_at TEXT,
+                consumed_by INTEGER
+            )
+            """
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_approvals_pending_invoice "
+            "ON credit_approvals(company_id, invoice_id) WHERE status = 'pending'"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_approvals_approved_invoice "
+            "ON credit_approvals(company_id, invoice_id) "
+            "WHERE status = 'approved' AND consumed_at IS NULL"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_credit_approvals_company_status "
+            "ON credit_approvals(company_id, status)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice "
+            "ON credit_approvals(invoice_id)"
+        )
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -588,6 +626,44 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_expenses_company_date "
         "ON expenses(company_id, expense_date)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS credit_approvals (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            invoice_id BIGINT NOT NULL,
+            requested_by BIGINT NOT NULL,
+            requested_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected')),
+            decided_by BIGINT,
+            decided_at TEXT,
+            decision_note TEXT NOT NULL DEFAULT '',
+            invoice_total BIGINT NOT NULL DEFAULT 0 CHECK (invoice_total >= 0),
+            client_exposure BIGINT NOT NULL DEFAULT 0 CHECK (client_exposure >= 0),
+            fingerprint TEXT NOT NULL,
+            consumed_at TEXT,
+            consumed_by BIGINT
+        )
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_approvals_pending_invoice "
+        "ON credit_approvals(company_id, invoice_id) WHERE status = 'pending'"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_approvals_approved_invoice "
+        "ON credit_approvals(company_id, invoice_id) "
+        "WHERE status = 'approved' AND consumed_at IS NULL"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_credit_approvals_company_status "
+        "ON credit_approvals(company_id, status)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice "
+        "ON credit_approvals(invoice_id)"
     )
 
 

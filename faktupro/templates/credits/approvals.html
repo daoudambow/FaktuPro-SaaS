@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Approbations de crédit{% endblock %}
+{% block page_title %}Approbations de crédit{% endblock %}
+{% block page_subtitle %}Demandes de dépassement du plafond de crédit client{% endblock %}
+
+{% block content %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Demandes en attente de votre décision</h2>
+      <p class="card-sub">{{ pending|length }} demande{{ 's' if pending|length != 1 }} en attente</p>
+    </div>
+  </div>
+  {% if pending %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Brouillon</th>
+          <th>Client</th>
+          <th class="num">Montant du brouillon</th>
+          <th class="num">Encours actuel du client avant cette facture</th>
+          <th class="num">Plafond autorisé</th>
+          <th class="num">Nouveau total engagé si cette facture est validée</th>
+          <th>Demandeur</th>
+          <th>Décision</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in pending %}
+        <tr>
+          <td>
+            <a class="link" href="{{ url_for('invoices.detail', invoice_id=a.invoice_id) }}">{{ a.invoice_number or ('#' ~ a.invoice_id) }}</a>
+            {% if a.invoice_status != 'draft' %}<span class="badge badge-{{ a.invoice_status }}">{{ a.invoice_status|status_label }}</span>{% endif %}
+            {% if not a.fingerprint_matches %}<span class="badge badge-rejected">Brouillon modifié</span>{% endif %}
+          </td>
+          <td>{{ a.client_name }}</td>
+          <td class="num nowrap strong">{{ a.invoice_total|money(a.invoice_currency or base_code) }}</td>
+          <td class="num nowrap">{{ a.current_exposure|money(base_code) }}</td>
+          <td class="num nowrap">
+            {% if a.client_credit_limit %}{{ a.client_credit_limit|money(base_code) }}{% else %}Aucun{% endif %}
+          </td>
+          <td class="num nowrap strong">{{ a.new_exposure|money(base_code) }}</td>
+          <td>
+            {{ a.requester_name or '—' }}
+            <span class="muted small">{{ a.requested_at|datetimefr }}</span>
+          </td>
+          <td>
+            <form method="post" action="{{ url_for('credit_approvals.decide', approval_id=a.id) }}" class="form-stack">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input class="input" type="text" name="decision_note" maxlength="{{ max_note_length }}" placeholder="Commentaire facultatif" aria-label="Commentaire de décision facultatif">
+              <div class="row-actions">
+                <button type="submit" name="decision" value="approve" class="btn btn-primary btn-sm">{{ icon('check-circle', 15) }} Approuver</button>
+                <button type="submit" name="decision" value="reject" class="btn btn-danger-ghost btn-sm">{{ icon('x', 15) }} Refuser</button>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucune demande en attente", "Les nouvelles demandes de dépassement de plafond apparaîtront ici.") }}
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Décisions récentes</h2>
+      <p class="card-sub">{{ recent|length }} décision{{ 's' if recent|length != 1 }} récente{{ 's' if recent|length != 1 }}</p>
+    </div>
+  </div>
+  {% if recent %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Statut</th>
+          <th>Brouillon</th>
+          <th>Client</th>
+          <th class="num">Montant du brouillon</th>
+          <th>Demandée</th>
+          <th>Décidée</th>
+          <th>Commentaire</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in recent %}
+        <tr>
+          <td><span class="badge badge-{{ a.status }}">{{ status_labels.get(a.status, a.status) }}</span></td>
+          <td>
+            {% if a.invoice_number %}<a class="link" href="{{ url_for('invoices.detail', invoice_id=a.invoice_id) }}">{{ a.invoice_number }}</a>{% else %}#{{ a.invoice_id }}{% endif %}
+          </td>
+          <td>{{ a.client_name or '—' }}</td>
+          <td class="num nowrap strong">{{ a.invoice_total|money(a.invoice_currency or base_code) }}</td>
+          <td>
+            {{ a.requester_name or '—' }}
+            <span class="muted small">{{ a.requested_at|datetimefr }}</span>
+          </td>
+          <td>
+            {{ a.decider_name or '—' }}
+            <span class="muted small">{{ a.decided_at|datetimefr }}</span>
+          </td>
+          <td>{{ a.decision_note or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucune décision récente", "Les demandes approuvées ou refusées apparaîtront ici.") }}
+  {% endif %}
+</section>
+{% endblock %}

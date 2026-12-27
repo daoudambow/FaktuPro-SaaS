@@ -10,6 +10,12 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 
 from . import snapshot
 from .billing import quota_problem
+from .credit_approvals import (
+    STATUS_LABELS as CREDIT_APPROVAL_LABELS,
+    client_exposure_base,
+    invoice_base_total,
+    invoice_fingerprint,
+)
 from .currency import (
     CURRENCIES,
     amount_input_value,
@@ -50,6 +56,15 @@ _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 class _DuplicatePayment(Exception):
     """Jeton de paiement déjà enregistré pour cette entreprise."""
+
+
+class _CreditLimitExceeded(PermissionError):
+    """Plafond de crédit dépassé sans approbation valide et à jour."""
+
+    def __init__(self, limit_label: str, stale_approval: bool = False):
+        super().__init__(limit_label)
+        self.limit_label = limit_label
+        self.stale_approval = stale_approval
 
 
 def _safe_prefix(raw: str) -> str:
@@ -592,6 +607,53 @@ def detail(invoice_id: int):
         """,
         (cid, invoice_id),
     ).fetchall()
+    approvals = db.execute(
+        """
+        SELECT a.*, ru.name AS requester_name, du.name AS decider_name
+        FROM credit_approvals a
+        LEFT JOIN users ru ON ru.id = a.requested_by
+        LEFT JOIN users du ON du.id = a.decided_by
+        WHERE a.company_id = ? AND a.invoice_id = ?
+        ORDER BY a.id DESC
+        """,
+        (cid, invoice_id),
+    ).fetchall()
+    client_row = db.execute(
+        "SELECT credit_limit FROM clients WHERE id = ? AND company_id = ?",
+        (invoice["client_id"], cid),
+    ).fetchone()
+    credit_limit = int(client_row["credit_limit"] or 0) if client_row else 0
+    current_exposure = client_exposure_base(db, cid, invoice["client_id"])
+    current_invoice_base = invoice_base_total(db, cid, invoice_id)
+    new_exposure_if_validated = current_exposure + current_invoice_base
+    current_fingerprint = invoice_fingerprint(db, cid, invoice_id)
+    pending_approval = None
+    valid_approval = None
+    for row in approvals:
+        if row["status"] == "pending" and pending_approval is None:
+            pending_approval = row
+        elif (
+            row["status"] == "approved"
+            and not row["consumed_at"]
+            and valid_approval is None
+            and row["fingerprint"] == current_fingerprint
+        ):
+            valid_approval = row
+    latest_approval = approvals[0] if approvals else None
+    edit_locked = any(
+        row["status"] == "pending"
+        or (row["status"] == "approved" and not row["consumed_at"])
+        for row in approvals
+    )
+    needs_approval_request = bool(
+        invoice["status"] == "draft"
+        and g.user["role"] != "admin"
+        and credit_limit > 0
+        and new_exposure_if_validated > credit_limit
+        and pending_approval is None
+        and valid_approval is None
+    )
+
     invoice, _ = snapshot.apply(invoice)
     remaining = max(0, invoice["total"] - invoice["amount_paid"])
     return render_template(
@@ -600,6 +662,16 @@ def detail(invoice_id: int):
         items=items,
         payments=payments,
         reminders=reminders,
+        approvals=approvals,
+        pending_approval=pending_approval,
+        valid_approval=valid_approval,
+        latest_approval=latest_approval,
+        edit_locked=edit_locked,
+        credit_limit=credit_limit,
+        current_exposure=current_exposure,
+        new_exposure_if_validated=new_exposure_if_validated,
+        needs_approval_request=needs_approval_request,
+        approval_status_labels=CREDIT_APPROVAL_LABELS,
         remaining=remaining,
         payment_methods=PAYMENT_METHODS,
         today=today_iso(),
@@ -620,6 +692,26 @@ def edit(invoice_id: int):
         abort(404)
     if invoice["status"] != "draft":
         flash("Seules les factures en brouillon peuvent être modifiées.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    locked_approval = db.execute(
+        "SELECT status FROM credit_approvals "
+        "WHERE company_id = ? AND invoice_id = ? "
+        "AND (status = 'pending' OR (status = 'approved' AND consumed_at IS NULL)) "
+        "ORDER BY id DESC LIMIT 1",
+        (cid, invoice_id),
+    ).fetchone()
+    if locked_approval:
+        if locked_approval["status"] == "pending":
+            message = (
+                "Ce brouillon est lié à une demande d'approbation de crédit en attente : "
+                "il ne peut pas être modifié tant que l'administrateur n'a pas décidé."
+            )
+        else:
+            message = (
+                "Ce brouillon est verrouillé par une approbation de crédit non utilisée : "
+                "validez-le ou contactez un administrateur."
+            )
+        flash(message, "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
 
     settings = get_settings(db)
@@ -772,10 +864,11 @@ def validate(invoice_id: int):
                 "SELECT id, credit_limit FROM clients WHERE id = ? AND company_id = ?",
                 (invoice["client_id"], cid),
             ).fetchone()
+            approved_for_limit = False
+            base = active_currency_code()
             if client["credit_limit"] and g.user["role"] != "admin":
                 # Verrouille le client : deux validations simultanées ne dépassent pas le plafond.
                 db.execute("UPDATE clients SET credit_limit = credit_limit WHERE id = ?", (client["id"],))
-                base = active_currency_code()
                 expr = base_amount_sql("total - amount_paid", "exchange_rate", "currency_code", base)
                 owed = db.execute(
                     f"SELECT COALESCE(SUM({expr}), 0) FROM invoices "
@@ -783,10 +876,42 @@ def validate(invoice_id: int):
                     (cid, client["id"]),
                 ).fetchone()[0]
                 if owed > client["credit_limit"]:
-                    raise PermissionError(format_money(client["credit_limit"], base))
+                    approval = db.execute(
+                        "SELECT * FROM credit_approvals "
+                        "WHERE company_id = ? AND invoice_id = ? AND status = 'approved' "
+                        "AND consumed_at IS NULL ORDER BY id DESC LIMIT 1",
+                        (cid, invoice_id),
+                    ).fetchone()
+                    current_fingerprint = invoice_fingerprint(db, cid, invoice_id)
+                    if approval and current_fingerprint and approval["fingerprint"] == current_fingerprint:
+                        approved_for_limit = True
+                    else:
+                        raise _CreditLimitExceeded(
+                            format_money(client["credit_limit"], base),
+                            stale_approval=bool(approval),
+                        )
+            # Une facture validée consomme définitivement toute approbation approuvée non utilisée.
+            consumed = db.execute(
+                "UPDATE credit_approvals SET consumed_at = datetime('now'), consumed_by = ? "
+                "WHERE company_id = ? AND invoice_id = ? AND status = 'approved' AND consumed_at IS NULL",
+                (g.user["id"], cid, invoice_id),
+            )
+            if approved_for_limit and consumed.rowcount < 1:
+                raise _CreditLimitExceeded(format_money(client["credit_limit"], base), stale_approval=True)
             log_activity(db, "validation", "facture", invoice_id, f"Facture {invoice['number']} validée et envoyée")
-    except PermissionError as limit:
-        flash(f"Plafond de crédit dépassé ({limit}). Un administrateur doit valider cette facture.", "error")
+    except _CreditLimitExceeded as limit:
+        if limit.stale_approval:
+            flash(
+                f"Plafond de crédit dépassé ({limit.limit_label}). L'approbation de crédit existante "
+                "ne correspond plus au brouillon actuel : demandez une nouvelle approbation.",
+                "error",
+            )
+        else:
+            flash(
+                f"Plafond de crédit dépassé ({limit.limit_label}). Demandez l'approbation du patron "
+                "ou faites valider cette facture par un administrateur.",
+                "error",
+            )
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     except ValueError:
         flash("La validation a échoué (stock ou statut modifié entre-temps). Réessayez.", "error")
@@ -856,6 +981,17 @@ def delete(invoice_id: int):
         abort(404)
     if invoice["status"] != "draft":
         flash("Seuls les brouillons peuvent être supprimés. Annulez la facture pour les autres statuts.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    approval_history = db.execute(
+        "SELECT 1 FROM credit_approvals WHERE invoice_id = ? AND company_id = ? LIMIT 1",
+        (invoice_id, cid),
+    ).fetchone()
+    if approval_history:
+        flash(
+            "Impossible de supprimer ce brouillon car il possède un historique de demandes "
+            "d'approbation de crédit. Conservez-le en brouillon ou traitez sa demande.",
+            "error",
+        )
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     linked_quote = db.execute(
         "SELECT number FROM quotes WHERE company_id = ? AND invoice_id = ?", (cid, invoice_id)
