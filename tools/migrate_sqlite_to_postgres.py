@@ -42,6 +42,7 @@ TABLES = [
     "stock_movements",
     "invoice_items",
     "payments",
+    "payment_receipts",
     "activity_log",
     "auth_tokens",
     "invitations",

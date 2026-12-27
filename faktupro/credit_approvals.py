@@ -8,7 +8,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 
 from .currency import base_amount_sql, format_money
 from .db import get_db
-from .decorators import admin_required, login_required
+from .decorators import admin_required, commercial_write_required, login_required
 from .utils import active_currency_code, clean_text, log_activity
 
 bp = Blueprint("credit_approvals", __name__, url_prefix="/credits")
@@ -92,7 +92,7 @@ def _is_unique_violation(exc: Exception) -> bool:
 
 
 @bp.post("/demandes/<int:invoice_id>")
-@login_required
+@commercial_write_required
 def request_approval(invoice_id: int):
     db = get_db()
     cid = g.company["id"]

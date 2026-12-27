@@ -60,7 +60,7 @@
         <tr>
           <td class="nowrap">{{ mv.created_at|datetimefr }}</td>
           <td>
-            {% if mv.current_product_id %}
+            {% if mv.current_product_id and g.user.role in ('admin', 'agent', 'manager') %}
             <a class="link strong" href="{{ url_for('products.edit', product_id=mv.product_id) }}">{{ mv.product_label }}</a>
             {% else %}
             <span class="strong">{{ mv.product_label }}</span>
@@ -104,7 +104,7 @@
   {% endif %}
 </section>
 
-{% if g.user.role == 'admin' %}
+{% if g.user.role in ('admin', 'manager') %}
 <section class="card">
   <div class="card-head">
     <div>

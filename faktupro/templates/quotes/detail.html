@@ -7,7 +7,7 @@
 
 {% block topbar_actions %}
 <a class="btn btn-ghost" href="{{ url_for('quotes.index') }}">{{ icon('arrow-left', 17) }} Devis</a>
-{% if quote.status == 'draft' %}
+{% if quote.status == 'draft' and g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-secondary" href="{{ url_for('quotes.edit', quote_id=quote.id) }}">{{ icon('edit', 17) }} Modifier</a>
 {% endif %}
 <a class="btn btn-primary" href="{{ url_for('quotes.print_view', quote_id=quote.id) }}" target="_blank" rel="noopener">{{ icon('print', 17) }} Imprimer</a>
@@ -23,6 +23,7 @@
       <p class="muted small">Modifiable et supprimable librement. Ce devis n'affecte ni le stock, ni le chiffre d'affaires, ni les paiements.</p>
     </div>
   </div>
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="action-buttons">
     <form method="post" action="{{ url_for('quotes.accept', quote_id=quote.id) }}" data-confirm="Accepter le devis {{ quote.number }} ? Vous pourrez ensuite le convertir en facture brouillon." data-confirm-ok="Accepter">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -37,6 +38,7 @@
       <button type="submit" class="btn btn-danger-ghost">{{ icon('trash', 16) }} Supprimer</button>
     </form>
   </div>
+  {% endif %}
 </section>
 {% elif quote.status == 'accepted' %}
 <section class="action-banner">
@@ -47,6 +49,7 @@
       <p class="muted small">Accepté le {{ quote.accepted_at|datetimefr }}. La conversion crée une facture en brouillon, sans effet sur le stock tant qu'elle n'est pas validée. Ce devis n'est plus modifiable.</p>
     </div>
   </div>
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="action-buttons">
     <form method="post" action="{{ url_for('quotes.convert', quote_id=quote.id) }}" data-confirm="Convertir le devis {{ quote.number }} en facture brouillon ?" data-confirm-ok="Convertir">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -57,6 +60,7 @@
       <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Refuser</button>
     </form>
   </div>
+  {% endif %}
 </section>
 {% elif quote.status == 'refused' %}
 <section class="action-banner action-banner-warn">
@@ -177,7 +181,7 @@
   </div>
 </div>
 
-{% if quote.status in ('draft', 'accepted') %}
+{% if quote.status in ('draft', 'accepted') and g.user.role in ('admin', 'agent', 'manager') %}
 <section class="card" id="envoi-email">
   <div class="card-head">
     <div>

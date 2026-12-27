@@ -6,8 +6,10 @@
 {% block page_subtitle %}Vue d'ensemble de votre activité — {{ today }}{% endblock %}
 
 {% block topbar_actions %}
+{% if g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-secondary" href="{{ url_for('reports.index') }}">{{ icon('reports', 17) }} Rapports</a>
 <a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Nouvelle facture</a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -124,7 +126,11 @@
       {% for p in low_stock %}
       <li>
         <div class="stock-info">
+          {% if g.user.role in ('admin', 'agent', 'manager') %}
           <a class="stock-name" href="{{ url_for('products.edit', product_id=p.id) }}">{{ p.name }}</a>
+          {% else %}
+          <span class="stock-name">{{ p.name }}</span>
+          {% endif %}
           <span class="muted small">{{ p.sku or 'Sans code' }} · seuil {{ p.stock_alert }} {{ p.unit }}</span>
         </div>
         {% if p.stock == 0 %}

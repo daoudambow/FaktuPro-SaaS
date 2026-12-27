@@ -8,7 +8,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from .billing import quota_problem
 from .currency import amount_input_value
 from .db import get_db
-from .decorators import login_required
+from .decorators import commercial_write_required, login_required
 from .stock import record_stock_movement
 from .utils import (
     active_currency_code,
@@ -133,7 +133,7 @@ def index():
 
 
 @bp.route("/nouveau", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def create():
     db = get_db()
     cid = g.company["id"]
@@ -192,7 +192,7 @@ def create():
 
 
 @bp.route("/<int:product_id>/modifier", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def edit(product_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -262,7 +262,7 @@ def edit(product_id: int):
 
 
 @bp.post("/<int:product_id>/supprimer")
-@login_required
+@commercial_write_required
 def delete(product_id: int):
     db = get_db()
     cid = g.company["id"]

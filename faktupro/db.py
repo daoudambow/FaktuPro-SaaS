@@ -441,6 +441,111 @@ def _migrate_legacy(conn: sqlite3.Connection) -> bool:
     return True
 
 
+_ROLE_TABLES_SQLITE = {
+    "users": """
+        CREATE TABLE {name} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'agent'
+                CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            session_epoch INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_login TEXT,
+            is_superadmin INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
+            email_verified_at TEXT,
+            last_company_id INTEGER,
+            totp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (totp_enabled IN (0, 1)),
+            totp_secret TEXT NOT NULL DEFAULT '',
+            totp_confirmed_at TEXT,
+            totp_last_step INTEGER NOT NULL DEFAULT 0
+        )
+    """,
+    "memberships": """
+        CREATE TABLE {name} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'agent'
+                CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (company_id, user_id)
+        )
+    """,
+    "invitations": """
+        CREATE TABLE {name} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            email TEXT NOT NULL COLLATE NOCASE,
+            role TEXT NOT NULL DEFAULT 'agent'
+                CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
+            token_hash TEXT NOT NULL UNIQUE,
+            invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            expires_at TEXT NOT NULL,
+            accepted_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """,
+}
+
+
+def _sqlite_role_check_needs_migration(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+    ).fetchone()
+    if not row or not row["sql"]:
+        return False
+    sql = " ".join(str(row["sql"]).lower().split())
+    if "role" not in _columns(conn, table):
+        return False
+    if "check" not in sql or "role in" not in sql:
+        return False
+    return "'manager'" not in sql or "'cashier'" not in sql
+
+
+def _migrate_role_checks_sqlite(conn: sqlite3.Connection) -> None:
+    """Élargit les contraintes CHECK de rôle sans perdre données ni relations."""
+    tables = [t for t in _ROLE_TABLES_SQLITE if _sqlite_role_check_needs_migration(conn, t)]
+    if not tables:
+        return
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for table in tables:
+            temp = f"__migration_{table}"
+            columns = [
+                row["name"] if isinstance(row, sqlite3.Row) else row[1]
+                for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+            ]
+            indexes = [
+                row["sql"]
+                for row in conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+                    (table,),
+                ).fetchall()
+            ]
+            conn.execute(f"DROP TABLE IF EXISTS {temp}")
+            conn.execute(_ROLE_TABLES_SQLITE[table].format(name=temp))
+            col_list = ", ".join(f'"{c}"' for c in columns)
+            conn.execute(
+                f'INSERT INTO {temp} ({col_list}) SELECT {col_list} FROM "{table}"'
+            )
+            conn.execute(f'DROP TABLE "{table}"')
+            conn.execute(f'ALTER TABLE {temp} RENAME TO "{table}"')
+            for index_sql in indexes:
+                conn.execute(index_sql)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def _ensure_columns(conn: sqlite3.Connection) -> None:
     """Ajoute les colonnes manquantes sur une base déjà migrée partiellement."""
     additions = {
@@ -658,6 +763,28 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date "
             "ON supplier_payments(company_id, supplier_id, payment_date)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS payment_receipts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                payment_id INTEGER NOT NULL,
+                number TEXT NOT NULL,
+                issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+                issued_by INTEGER,
+                note TEXT NOT NULL DEFAULT '' CHECK (note IS NULL OR length(note) <= 200)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_number "
+            "ON payment_receipts(company_id, number)"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment "
+            "ON payment_receipts(company_id, payment_id)"
+        )
+    _migrate_role_checks_sqlite(conn)
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -868,6 +995,34 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date "
         "ON supplier_payments(company_id, supplier_id, payment_date)"
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payment_receipts (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            payment_id BIGINT NOT NULL,
+            number TEXT NOT NULL,
+            issued_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            issued_by BIGINT,
+            note TEXT NOT NULL DEFAULT '' CHECK (note IS NULL OR length(note) <= 200)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_number "
+        "ON payment_receipts(company_id, number)"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment "
+        "ON payment_receipts(company_id, payment_id)"
+    )
+    for table in ("users", "memberships", "invitations"):
+        constraint = f"{table}_role_check"
+        conn.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {constraint}")
+        conn.execute(
+            f"ALTER TABLE {table} ADD CONSTRAINT {constraint} "
+            "CHECK (role IN ('admin', 'agent', 'manager', 'cashier'))"
+        )
 
 
 def _init_postgres(dsn: str, reset: bool = False) -> None:

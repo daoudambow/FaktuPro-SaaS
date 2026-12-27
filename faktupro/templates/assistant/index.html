@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Assistant de gestion{% endblock %}
+{% block page_title %}Assistant de gestion{% endblock %}
+{% block page_subtitle %}Questions-réponses calculées localement à partir de votre entreprise{% endblock %}
+
+{% block content %}
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">L'assistant calcule ses réponses directement dans votre base de données Reglano, sans rien modifier. Une synthèse rédigée par une IA externe peut s'ajouter si elle est configurée, mais les chiffres de référence restent toujours les faits locaux affichés ci-dessous.</p>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Poser une question</h2>
+      <p class="card-sub">300 caractères maximum — les chiffres proviennent uniquement de votre entreprise active</p>
+    </div>
+  </div>
+  <form method="post" action="{{ url_for('assistant.index') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="toolbar toolbar-wrap">
+      <span class="search-field">
+        {{ icon('search', 18) }}
+        <input class="input" id="assistant-question" name="question" type="text" value="{{ question }}" maxlength="300" placeholder="Ex. : Quelles sont mes créances clients ?" autocomplete="off" aria-label="Votre question">
+      </span>
+      <button class="btn btn-primary" type="submit">{{ icon('send', 16) }} Demander</button>
+    </div>
+  </form>
+  <p class="hint card-hint">Vos questions ne modifient aucune donnée. Vous pouvez aussi cliquer sur un exemple ci-dessous (requête GET).</p>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Exemples de questions</h2>
+      <p class="card-sub">Cliquez pour poser la question directement</p>
+    </div>
+  </div>
+  <div class="toolbar toolbar-wrap">
+    {% for example in examples %}
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('assistant.index', q=example) }}">{{ example }}</a>
+    {% endfor %}
+  </div>
+</section>
+
+{% if question %}
+<p class="muted">Votre question : <strong>{{ question }}</strong></p>
+{% endif %}
+
+{% if result %}
+  {% if ai_summary %}
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Synthèse en langage naturel (IA)</h2>
+        <p class="card-sub">Texte rédigé par une IA externe à partir des faits locaux ci-dessous — vérifiez toujours les chiffres locaux.</p>
+      </div>
+    </div>
+    <p>{{ ai_summary }}</p>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>{{ result.title }}</h2>
+        <p class="card-sub">{{ result.summary }}</p>
+      </div>
+    </div>
+
+    {% if result.intent == 'receivables' %}
+      {% if result.debtors %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Client débiteur</th><th class="num">Factures</th><th class="num">Reste dû</th></tr>
+          </thead>
+          <tbody>
+            {% for d in result.debtors %}
+            <tr>
+              <td>
+                <a class="link strong" href="{{ url_for('clients.detail', client_id=d.id) }}">{{ d.name }}</a>
+                {% if d.company %}<div class="muted small">{{ d.company }}</div>{% endif %}
+              </td>
+              <td class="num">{{ d.invoices }}</td>
+              <td class="num nowrap strong">{{ d.total|fcfa }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucun client débiteur pour le moment.</p>
+      {% endif %}
+      <p class="hint">Total des créances clients : <strong>{{ result.total|fcfa }}</strong> — <a class="link" href="{{ url_for('clients.index') }}">Voir les clients</a> · <a class="link" href="{{ url_for('invoices.index') }}">Voir les factures</a></p>
+
+    {% elif result.intent == 'overdue' %}
+      {% if result.invoices %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Facture</th><th>Client</th><th>Échéance</th><th class="num">Jours de retard</th><th class="num">Reste dû</th></tr>
+          </thead>
+          <tbody>
+            {% for inv in result.invoices %}
+            <tr>
+              <td><a class="link strong" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>
+              <td><a class="link" href="{{ url_for('clients.detail', client_id=inv.client_id) }}">{{ inv.client_name }}</a></td>
+              <td class="nowrap">{{ inv.due_date|datefr }}</td>
+              <td class="num">{{ inv.days_overdue }}</td>
+              <td class="num nowrap strong">{{ inv.remaining|fcfa }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucune facture client en retard.</p>
+      {% endif %}
+      <p class="hint">Total en retard : <strong>{{ result.amount|fcfa }}</strong> sur {{ result.count }} facture(s) — <a class="link" href="{{ url_for('invoices.index', status='sent') }}">Voir les factures</a></p>
+
+    {% elif result.intent == 'expected' %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Fenêtre d'échéance</th><th class="num">Factures</th><th class="num">Montant attendu</th></tr>
+          </thead>
+          <tbody>
+            {% for w in result.windows %}
+            <tr>
+              <td><strong>{{ w.label }}</strong></td>
+              <td class="num">{{ w.count }}</td>
+              <td class="num nowrap strong">{{ w.amount|fcfa }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Fenêtres disjointes : échu (avant aujourd'hui), échéance aujourd'hui, J+1 à J+7 et J+8 à J+30.</p>
+      <div class="card-head">
+        <div>
+          <h3>5 prochains règlements</h3>
+          <p class="card-sub">Factures non soldées dont l'échéance est aujourd'hui ou à venir</p>
+        </div>
+      </div>
+      {% if result.upcoming %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Facture</th><th>Client</th><th>Échéance</th><th class="num">Montant attendu</th></tr>
+          </thead>
+          <tbody>
+            {% for u in result.upcoming %}
+            <tr>
+              <td><a class="link strong" href="{{ url_for('invoices.detail', invoice_id=u.id) }}">{{ u.number }}</a></td>
+              <td><a class="link" href="{{ url_for('clients.detail', client_id=u.client_id) }}">{{ u.client_name }}</a></td>
+              <td class="nowrap">{{ u.due_date|datefr }}</td>
+              <td class="num nowrap strong">{{ u.remaining|fcfa }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucun règlement attendu à partir d'aujourd'hui.</p>
+      {% endif %}
+
+    {% elif result.intent == 'stock' %}
+      {% if result.products %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Produit</th><th>Code</th><th class="num">Stock</th><th class="num">Seuil d'alerte</th></tr>
+          </thead>
+          <tbody>
+            {% for p in result.products %}
+            <tr>
+              <td><a class="link strong" href="{{ url_for('products.edit', product_id=p.id) }}">{{ p.name }}</a></td>
+              <td>{{ p.sku or '-' }}</td>
+              <td class="num">{{ p.stock }} {{ p.unit }}</td>
+              <td class="num">{{ p.stock_alert }} {{ p.unit }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucun produit actif hors services en alerte de stock.</p>
+      {% endif %}
+      <p class="hint">Seuls les produits actifs hors services dont le stock est inférieur ou égal au seuil d'alerte sont listés — <a class="link" href="{{ url_for('stock.index') }}">Voir le stock</a></p>
+
+    {% elif result.intent == 'sales' %}
+      <div class="stats-grid">
+        <article class="stat-card">
+          <div class="stat-body">
+            <p class="stat-label">CA facturé ce mois ({{ result.month_key }})</p>
+            <p class="stat-value">{{ result.ca_month|fcfa }}</p>
+          </div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-body">
+            <p class="stat-label">Encaissé ce mois</p>
+            <p class="stat-value">{{ result.collected_month|fcfa }}</p>
+            <p class="stat-sub">Taux d'encaissement du mois : <strong>{{ result.rate_month }}%</strong></p>
+          </div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-body">
+            <p class="stat-label">Cumul encaissé (tableau de bord)</p>
+            <p class="stat-value">{{ result.dashboard_collected|fcfa }}</p>
+            <p class="stat-sub">Taux d'encaissement global : <strong>{{ result.dashboard_rate }}%</strong></p>
+          </div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-body">
+            <p class="stat-label">CA facturé cumulé (tableau de bord)</p>
+            <p class="stat-value">{{ result.dashboard_ca|fcfa }}</p>
+          </div>
+        </article>
+      </div>
+      <div class="card-head">
+        <div>
+          <h3>Trois derniers mois</h3>
+          <p class="card-sub">Montants TTC facturés, cohérents avec le tableau de bord</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Mois</th><th class="num">CA facturé</th></tr></thead>
+          <tbody>
+            {% for m in result.months %}
+            <tr><td>{{ m.label }} ({{ m.key }})</td><td class="num nowrap strong">{{ m.total|fcfa }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if result.top_clients %}
+      <div class="card-head">
+        <div>
+          <h3>Top clients</h3>
+          <p class="card-sub">Par chiffre d'affaires facturé</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Client</th><th class="num">Factures</th><th class="num">Total</th></tr></thead>
+          <tbody>
+            {% for c in result.top_clients %}
+            <tr>
+              <td>
+                <a class="link strong" href="{{ url_for('clients.detail', client_id=c.id) }}">{{ c.name }}</a>
+                {% if c.company %}<div class="muted small">{{ c.company }}</div>{% endif %}
+              </td>
+              <td class="num">{{ c.invoices }}</td>
+              <td class="num nowrap strong">{{ c.total|fcfa }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      <p class="hint"><a class="link" href="{{ url_for('reports.index') }}">Voir les rapports</a></p>
+
+    {% elif result.intent == 'expenses' and not result.restricted %}
+      <div class="stats-grid">
+        <article class="stat-card">
+          <div class="stat-body">
+            <p class="stat-label">Dépenses du mois en cours</p>
+            <p class="stat-value">{{ result.total|fcfa }}</p>
+            <p class="stat-sub">Dépenses payées enregistrées manuellement (ne représente pas le solde bancaire)</p>
+          </div>
+        </article>
+      </div>
+      {% if result.categories %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Catégorie</th><th class="num">Montant</th></tr></thead>
+          <tbody>
+            {% for cat in result.categories %}
+            <tr><td>{{ cat.label }}</td><td class="num nowrap strong">{{ cat.total|fcfa }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucune dépense enregistrée sur le mois en cours.</p>
+      {% endif %}
+      <p class="hint"><a class="link" href="{{ url_for('expenses.index') }}">Voir les dépenses</a></p>
+
+    {% elif result.intent == 'credit' and not result.restricted %}
+      <div class="card-head">
+        <div>
+          <h3>Dépassements de plafond</h3>
+          <p class="card-sub">Encours strictement supérieur au plafond de crédit</p>
+        </div>
+      </div>
+      {% if result.overruns %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Client</th><th class="num">Plafond</th><th class="num">Encours</th><th class="num">Crédit disponible</th><th class="num">Utilisation</th></tr>
+          </thead>
+          <tbody>
+            {% for c in result.overruns %}
+            <tr>
+              <td>
+                <a class="link strong" href="{{ url_for('clients.detail', client_id=c.id) }}">{{ c.name }}</a>
+                {% if c.company %}<div class="muted small">{{ c.company }}</div>{% endif %}
+              </td>
+              <td class="num nowrap">{{ c.credit_limit|fcfa }}</td>
+              <td class="num nowrap strong">{{ c.exposure|fcfa }}</td>
+              <td class="num nowrap">{{ c.available|fcfa }}</td>
+              <td class="num">{{ c.usage_percent }}%</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucun client ne dépasse son plafond de crédit.</p>
+      {% endif %}
+      <div class="card-head">
+        <div>
+          <h3>Clients à 80 % ou plus du plafond</h3>
+          <p class="card-sub">Encours au moins égal à 80 % du plafond, sans dépassement</p>
+        </div>
+      </div>
+      {% if result.near %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Client</th><th class="num">Plafond</th><th class="num">Encours</th><th class="num">Crédit disponible</th><th class="num">Utilisation</th></tr>
+          </thead>
+          <tbody>
+            {% for c in result.near %}
+            <tr>
+              <td>
+                <a class="link strong" href="{{ url_for('clients.detail', client_id=c.id) }}">{{ c.name }}</a>
+                {% if c.company %}<div class="muted small">{{ c.company }}</div>{% endif %}
+              </td>
+              <td class="num nowrap">{{ c.credit_limit|fcfa }}</td>
+              <td class="num nowrap strong">{{ c.exposure|fcfa }}</td>
+              <td class="num nowrap">{{ c.available|fcfa }}</td>
+              <td class="num">{{ c.usage_percent }}%</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucun client entre 80 % et 100 % de son plafond de crédit.</p>
+      {% endif %}
+      <p class="hint"><a class="link" href="{{ url_for('credit_approvals.index') }}">Voir les demandes d'approbation de crédit</a></p>
+    {% endif %}
+
+    <p class="hint">Les chiffres affichés proviennent directement de votre base de données Reglano.</p>
+  </section>
+{% endif %}
+{% endblock %}

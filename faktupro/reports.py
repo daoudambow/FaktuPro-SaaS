@@ -10,7 +10,7 @@ from flask import Blueprint, Response, abort, flash, g, redirect, render_templat
 from .billing import quota_problem
 from .currency import base_amount_sql
 from .db import get_db
-from .decorators import login_required
+from .decorators import commercial_write_required
 from .main import _MONTHS_FR, _last_six_months
 from .utils import active_currency_code, log_activity
 
@@ -27,7 +27,7 @@ def _csv_safe(value) -> str:
 
 
 @bp.get("")
-@login_required
+@commercial_write_required
 def index():
     db = get_db()
     cid = g.company["id"]
@@ -132,7 +132,7 @@ def index():
 
 
 @bp.get("/export/factures.csv")
-@login_required
+@commercial_write_required
 def export_invoices():
     db = get_db()
     cid = g.company["id"]
@@ -186,7 +186,7 @@ def export_invoices():
 
 
 @bp.get("/export/paiements.csv")
-@login_required
+@commercial_write_required
 def export_payments():
     db = get_db()
     cid = g.company["id"]

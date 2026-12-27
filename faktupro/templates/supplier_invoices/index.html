@@ -6,6 +6,7 @@
 {% block page_subtitle %}Suivi des factures reçues et des montants restant à payer{% endblock %}
 
 {% block topbar_actions %}
+<a class="btn btn-secondary" href="{{ url_for('financial_reports.supplier_schedule') }}">{{ icon('calendar', 17) }} Échéancier fournisseurs</a>
 <a class="btn btn-primary" href="{{ url_for('supplier_invoices.create') }}">{{ icon('plus', 17) }} Nouvelle facture fournisseur</a>
 {% endblock %}
 

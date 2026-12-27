@@ -6,7 +6,9 @@
 {% block page_subtitle %}{{ total }} devis{% endblock %}
 
 {% block topbar_actions %}
+{% if g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-primary" href="{{ url_for('quotes.create') }}">{{ icon('plus', 17) }} Nouveau devis</a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -82,7 +84,9 @@
   {{ m.empty_state("Aucun devis trouvé", "Aucun devis ne correspond à ces critères. Essayez un autre statut ou une autre recherche.") }}
   {% else %}
   {{ m.empty_state("Aucun devis pour le moment", "Créez votre premier devis : ajoutez des lignes, enregistrez le brouillon, puis faites-le accepter pour le convertir en facture.") }}
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('quotes.create') }}">{{ icon('plus', 17) }} Créer un devis</a></div>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

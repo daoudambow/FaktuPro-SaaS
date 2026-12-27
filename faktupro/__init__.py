@@ -99,6 +99,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .billing import subscription_state
     from .tenancy import active_company_for_user, user_companies
     from .utils import (
+        ROLE_LABELS,
         STATUS_LABELS,
         amount_input_filter,
         currency_decimals_filter,
@@ -152,13 +153,15 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     # Blueprints
     from .admin import bp as admin_bp
+    from .assistant import bp as assistant_bp
     from .auth import bp as auth_bp
     from .billing import bp as billing_bp
     from .clients import bp as clients_bp
     from .companies import bp as companies_bp, invite_bp as invitations_bp
     from .credit_approvals import bp as credit_approvals_bp
     from .expenses import bp as expenses_bp
-    from .invoices import bp as invoices_bp, payments_bp
+    from .financial_reports import bp as financial_reports_bp
+    from .invoices import bp as invoices_bp, payments_bp, receipts_bp
     from .quotes import bp as quotes_bp
     from .main import bp as main_bp
     from .platform import bp as platform_bp
@@ -173,6 +176,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .reminders import bp as reminders_bp
 
     app.register_blueprint(reminders_bp)
+    app.register_blueprint(assistant_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(companies_bp)
     app.register_blueprint(invitations_bp)
@@ -184,6 +188,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(credit_approvals_bp)
     app.register_blueprint(quotes_bp)
     app.register_blueprint(payments_bp)
+    app.register_blueprint(receipts_bp)
+    app.register_blueprint(financial_reports_bp)
     app.register_blueprint(expenses_bp)
     app.register_blueprint(suppliers_bp)
     app.register_blueprint(supplier_invoices_bp)
@@ -394,6 +400,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "csrf_token": csrf_token,
             "app_settings": app_settings,
             "status_labels": STATUS_LABELS,
+            "role_labels": ROLE_LABELS,
             "today": date.today().strftime("%d/%m/%Y"),
             "today_iso": date.today().isoformat(),
             "low_stock_count": low_stock_count,

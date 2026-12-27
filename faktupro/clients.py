@@ -8,7 +8,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from .billing import quota_problem
 from .currency import base_amount_sql
 from .db import get_db
-from .decorators import admin_required, login_required
+from .decorators import admin_required, commercial_write_required, login_required
 from .utils import (
     active_currency_code,
     clean_line,
@@ -85,7 +85,7 @@ def index():
 
 
 @bp.route("/nouveau", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def create():
     data = {k: "" for k in ("name", "company", "email", "phone", "address", "city", "ninea", "notes")}
     errors = {}
@@ -139,7 +139,7 @@ def detail(client_id: int):
 
 
 @bp.route("/<int:client_id>/modifier", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def edit(client_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -169,7 +169,7 @@ def edit(client_id: int):
 
 
 @bp.post("/<int:client_id>/supprimer")
-@login_required
+@commercial_write_required
 def delete(client_id: int):
     db = get_db()
     cid = g.company["id"]

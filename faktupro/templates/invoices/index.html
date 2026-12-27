@@ -6,7 +6,9 @@
 {% block page_subtitle %}{{ total }} facture{{ 's' if total != 1 }}{% endblock %}
 
 {% block topbar_actions %}
+{% if g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Nouvelle facture</a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -90,7 +92,9 @@
   {{ m.empty_state("Aucune facture trouvée", "Aucune facture ne correspond à ces critères. Essayez un autre statut ou une autre recherche.") }}
   {% else %}
   {{ m.empty_state("Aucune facture pour le moment", "Créez votre première facture : ajoutez des lignes, enregistrez le brouillon, puis validez-la.") }}
-  <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Créer une facture</a></div>
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
+<div class="empty-action"><a class="btn btn-primary" href="{{ url_for('invoices.create') }}">{{ icon('plus', 17) }} Créer une facture</a></div>
+{% endif %}
   {% endif %}
 </section>
 {% endblock %}

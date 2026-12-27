@@ -6,7 +6,9 @@
 {% block page_subtitle %}{{ total }} client{{ 's' if total != 1 }} enregistré{{ 's' if total != 1 }}{% endblock %}
 
 {% block topbar_actions %}
+{% if g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-primary" href="{{ url_for('clients.create') }}">{{ icon('plus', 17) }} Nouveau client</a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -65,7 +67,9 @@
           <td class="actions-col">
             <div class="row-actions">
               <a class="btn btn-ghost btn-sm" href="{{ url_for('clients.detail', client_id=client.id) }}" title="Voir la fiche">{{ icon('eye', 15) }} Voir</a>
+              {% if g.user.role in ('admin', 'agent', 'manager') %}
               <a class="btn btn-ghost btn-sm" href="{{ url_for('clients.edit', client_id=client.id) }}" title="Modifier">{{ icon('edit', 15) }} Modifier</a>
+              {% endif %}
             </div>
           </td>
         </tr>
@@ -89,7 +93,9 @@
   {{ m.empty_state("Aucun résultat", "Aucun client ne correspond à votre recherche. Essayez d'autres mots-clés.") }}
   {% else %}
   {{ m.empty_state("Aucun client pour le moment", "Ajoutez votre premier client pour commencer à établir des factures.") }}
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('clients.create') }}">{{ icon('plus', 17) }} Ajouter un client</a></div>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

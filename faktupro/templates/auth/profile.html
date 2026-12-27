@@ -18,12 +18,12 @@
       <span class="avatar avatar-lg">{{ profile.name|initials }}</span>
       <div>
         <strong class="profile-name">{{ profile.name }}</strong>
-        <div class="muted small">{{ profile.email }} · {{ 'Administrateur' if profile.role == 'admin' else 'Agent' }}</div>
+        <div class="muted small">{{ profile.email }} · {{ role_labels.get(profile.role, 'Agent') }}</div>
       </div>
     </div>
 
     <dl class="meta-grid">
-      <div><dt>Rôle</dt><dd>{{ 'Administrateur' if profile.role == 'admin' else 'Agent' }}</dd></div>
+      <div><dt>Rôle</dt><dd>{{ role_labels.get(profile.role, 'Agent') }}</dd></div>
       <div><dt>Compte créé le</dt><dd>{{ profile.created_at|datetimefr }}</dd></div>
       <div><dt>Dernière connexion</dt><dd>{{ profile.last_login|datetimefr }}</dd></div>
     </dl>

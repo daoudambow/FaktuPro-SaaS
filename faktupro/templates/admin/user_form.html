@@ -54,7 +54,7 @@
           {% endfor %}
         </select>
         {% if errors.get('role') %}<p class="field-error">{{ errors.get('role') }}</p>{% else %}
-        <p class="hint">L'administrateur gère les utilisateurs, les paramètres, le journal et peut supprimer des paiements.</p>
+        <p class="hint">Administrateur / dirigeant de l'entreprise : tous les droits, y compris paramètres, finances et équipe. Gestionnaire : droits commerciaux et ajustement du stock. Comptable / Caissier : consultation et enregistrement des paiements.</p>
         {% endif %}
       </div>
       {% if user %}

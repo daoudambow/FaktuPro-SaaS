@@ -6,7 +6,9 @@
 {% block page_subtitle %}{{ total }} article{{ 's' if total != 1 }} dans le catalogue{% endblock %}
 
 {% block topbar_actions %}
+{% if g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-primary" href="{{ url_for('products.create') }}">{{ icon('plus', 17) }} Nouveau produit</a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -50,7 +52,11 @@
             <div class="cell-entity">
               <span class="avatar avatar-sm">{{ p.name|initials }}</span>
               <div>
+                {% if g.user.role in ('admin', 'agent', 'manager') %}
                 <a class="link strong" href="{{ url_for('products.edit', product_id=p.id) }}">{{ p.name }}</a>
+                {% else %}
+                <span class="strong">{{ p.name }}</span>
+                {% endif %}
                 <div class="muted small">
                   {{ p.sku or 'Sans code' }}{% if p.category %} · {{ p.category }}{% endif %}
                 </div>
@@ -92,11 +98,13 @@
           </td>
           <td class="actions-col">
             <div class="row-actions">
+              {% if g.user.role in ('admin', 'agent', 'manager') %}
               <a class="btn btn-ghost btn-sm" href="{{ url_for('products.edit', product_id=p.id) }}">{{ icon('edit', 15) }} Modifier</a>
               <form method="post" action="{{ url_for('products.delete', product_id=p.id) }}" data-confirm="Supprimer « {{ p.name }} » du catalogue ? Cette action est définitive." data-confirm-variant="danger" data-confirm-ok="Supprimer">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-danger-ghost btn-sm" title="Supprimer" aria-label="Supprimer {{ p.name }}">{{ icon('trash', 15) }}</button>
               </form>
+              {% endif %}
             </div>
           </td>
         </tr>
@@ -120,7 +128,9 @@
   {{ m.empty_state("Aucun résultat", "Aucun produit ne correspond à ces critères. Modifiez la recherche ou le filtre.") }}
   {% else %}
   {{ m.empty_state("Catalogue vide", "Ajoutez vos produits et services pour les sélectionner ensuite dans vos factures.") }}
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('products.create') }}">{{ icon('plus', 17) }} Ajouter un produit</a></div>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

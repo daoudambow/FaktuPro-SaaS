@@ -7,7 +7,7 @@
 
 {% block topbar_actions %}
 <a class="btn btn-ghost" href="{{ url_for('invoices.index') }}">{{ icon('arrow-left', 17) }} Factures</a>
-{% if invoice.status == 'draft' and not edit_locked %}
+{% if invoice.status == 'draft' and not edit_locked and g.user.role in ('admin', 'agent', 'manager') %}
 <a class="btn btn-secondary" href="{{ url_for('invoices.edit', invoice_id=invoice.id) }}">{{ icon('edit', 17) }} Modifier</a>
 {% endif %}
 <a class="btn btn-primary" href="{{ url_for('invoices.print_view', invoice_id=invoice.id) }}" target="_blank" rel="noopener">{{ icon('print', 17) }} Imprimer</a>
@@ -32,6 +32,7 @@
       {% endif %}
     </div>
   </div>
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="action-buttons">
     <form method="post" action="{{ url_for('invoices.validate', invoice_id=invoice.id) }}" data-confirm="Valider la facture {{ invoice.number }} ? Le stock des produits sera décompté et la facture passera au statut « Envoyée »." data-confirm-ok="Valider">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -52,6 +53,7 @@
     <span class="muted small">Suppression désactivée : ce brouillon possède un historique de demandes d'approbation de crédit.</span>
     {% endif %}
   </div>
+  {% endif %}
 </section>
 {% elif invoice.status == 'cancelled' %}
 <section class="action-banner action-banner-warn">
@@ -72,12 +74,14 @@
       <p class="muted small">Vous pouvez annuler cette facture : le stock réservé sera restauré.</p>
     </div>
   </div>
+  {% if g.user.role in ('admin', 'agent', 'manager') %}
   <div class="action-buttons">
     <form method="post" action="{{ url_for('invoices.cancel', invoice_id=invoice.id) }}" data-confirm="Annuler la facture {{ invoice.number }} ? Le stock des produits sera restauré." data-confirm-variant="danger" data-confirm-ok="Annuler la facture">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Annuler la facture</button>
     </form>
   </div>
+  {% endif %}
 </section>
 {% elif invoice.status == 'paid' %}
 <section class="action-banner action-banner-success">
@@ -210,7 +214,7 @@
 </section>
 {% endif %}
 
-{% if invoice.status in ('sent', 'partial') %}
+{% if invoice.status in ('sent', 'partial') and g.user.role in ('admin', 'agent', 'manager') %}
 <section class="card" id="envoi-email">
   <div class="card-head">
     <div>
@@ -263,7 +267,7 @@
       <div><dt>Nouveau total engagé si cette facture est validée</dt><dd>{{ new_exposure_if_validated|money }}</dd></div>
     </dl>
     {% endif %}
-    {% if needs_approval_request %}
+    {% if needs_approval_request and g.user.role in ('admin', 'agent', 'manager') %}
     <div class="form-actions">
       <form method="post" action="{{ url_for('credit_approvals.request_approval', invoice_id=invoice.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -311,7 +315,7 @@
         <h2>Paiements enregistrés</h2>
         <p class="card-sub">{{ payments|length }} paiement{{ 's' if payments|length != 1 }}</p>
       </div>
-      {% if g.user.role == 'admin' %}<a class="link" href="{{ url_for('payments.payments_index') }}">Tous les paiements</a>{% endif %}
+      {% if g.user.role in ('admin', 'agent', 'manager', 'cashier') %}<a class="link" href="{{ url_for('payments.payments_index') }}">Tous les paiements</a>{% endif %}
     </div>
     {% if payments %}
     <div class="table-wrap">
@@ -323,6 +327,7 @@
             <th>Mode</th>
             <th>Référence</th>
             <th>Enregistré par</th>
+            <th>Reçu</th>
             {% if g.user.role == 'admin' %}<th class="actions-col">Action</th>{% endif %}
           </tr>
         </thead>
@@ -332,8 +337,19 @@
             <td class="nowrap">{{ p.paid_at|datefr }}</td>
             <td class="num nowrap strong">{{ p.amount|money(invoice.currency_code) }}</td>
             <td>{{ p.method }}</td>
-            <td>{{ p.reference or '—' }}</td>
-            <td>{{ p.creator_name or '—' }}</td>
+            <td>{{ p.reference or '-' }}</td>
+            <td>{{ p.creator_name or '-' }}</td>
+            <td class="nowrap">
+              {% set receipt = receipts_by_payment.get(p.id) %}
+              {% if receipt %}
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('receipts.print_view', receipt_id=receipt.id) }}" target="_blank" rel="noopener">Voir / Imprimer le reçu {{ receipt.number }}</a>
+              {% else %}
+              <form method="post" action="{{ url_for('payments.issue_receipt', payment_id=p.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-secondary btn-sm">{{ icon('payment', 15) }} Émettre le reçu</button>
+              </form>
+              {% endif %}
+            </td>
             {% if g.user.role == 'admin' %}
             <td class="actions-col">
               <form method="post" action="{{ url_for('payments.delete_payment', payment_id=p.id) }}" data-confirm="Supprimer ce paiement de {{ p.amount|money(invoice.currency_code) }} ? Le statut de la facture sera recalculé." data-confirm-variant="danger" data-confirm-ok="Supprimer">

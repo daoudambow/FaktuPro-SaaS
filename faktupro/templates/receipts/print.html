@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reçu de paiement {{ receipt.number }} — {{ settings.company_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body class="print-body">
+<div class="print-toolbar no-print">
+  <a class="btn btn-ghost" href="{{ url_for('invoices.detail', invoice_id=receipt.invoice_id) }}#paiements">← Retour à la facture</a>
+  <div class="print-toolbar-right">
+    <span class="muted small">Astuce : choisissez « Enregistrer au format PDF » dans la boîte d'impression.</span>
+    <button type="button" class="btn btn-primary" data-print>Imprimer / PDF</button>
+  </div>
+</div>
+
+<article class="print-page">
+  <header class="print-header">
+    <div class="print-company">
+      {% if settings.company_logo %}
+      <img class="print-logo-img" src="{{ url_for('main.branding_logo') }}" alt="Logo {{ settings.company_name }}">
+      {% else %}
+      <div class="print-logo">{{ settings.company_name[:1]|upper }}</div>
+      {% endif %}
+      <div>
+        <h1>{{ settings.company_name }}</h1>
+        {% if settings.company_slogan %}<p class="print-slogan">{{ settings.company_slogan }}</p>{% endif %}
+        {% set legal = [
+          settings.company_legal_form,
+          ('Capital ' ~ settings.company_capital) if settings.company_capital else '',
+          ('NINEA ' ~ settings.company_ninea) if settings.company_ninea else '',
+          ('RCCM ' ~ settings.company_rccm) if settings.company_rccm else ''
+        ]|select|join(' · ') %}
+        {% if legal %}<p>{{ legal }}</p>{% endif %}
+        {% set place = [settings.company_address, settings.company_city, settings.company_country]|select|join(' · ') %}
+        {% if place or settings.company_phone or settings.company_whatsapp %}
+        <p>
+          {% if place %}{{ place }}{% endif %}
+          {% if settings.company_phone %}{% if place %} · {% endif %}Tél. {{ settings.company_phone }}{% endif %}
+          {% if settings.company_whatsapp %}{% if place or settings.company_phone %} · {% endif %}WhatsApp {{ settings.company_whatsapp }}{% endif %}
+        </p>
+        {% endif %}
+        {% if settings.company_email or settings.company_website %}
+        <p>
+          {% if settings.company_email %}{{ settings.company_email }}{% endif %}
+          {% if settings.company_website %}{% if settings.company_email %} · {% endif %}{{ settings.company_website }}{% endif %}
+        </p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="print-doc">
+      <span class="print-doc-type">REÇU DE PAIEMENT</span>
+      <strong class="print-doc-number">{{ receipt.number }}</strong>
+      <span class="muted small">Émis le {{ receipt.issued_at|datetimefr }}</span>
+    </div>
+  </header>
+
+  <section class="print-parties">
+    <div class="print-client">
+      <p class="print-label">Reçu de</p>
+      <p class="print-client-name">{{ receipt.client_name }}</p>
+      {% if receipt.client_company %}<p>{{ receipt.client_company }}</p>{% endif %}
+      {% if receipt.client_address %}<p>{{ receipt.client_address }}{% if receipt.client_city %}, {{ receipt.client_city }}{% endif %}</p>{% elif receipt.client_city %}<p>{{ receipt.client_city }}</p>{% endif %}
+      {% if receipt.client_phone %}<p>Tél. {{ receipt.client_phone }}</p>{% endif %}
+      {% if receipt.client_email %}<p>{{ receipt.client_email }}</p>{% endif %}
+      {% if receipt.client_ninea %}<p>NINEA : {{ receipt.client_ninea }}</p>{% endif %}
+    </div>
+    <div class="print-facts">
+      <p><span>Date du paiement</span><strong>{{ receipt.payment_paid_at|datefr }}</strong></p>
+      <p><span>Moyen de paiement</span><strong>{{ method_label }}</strong></p>
+      <p><span>Référence</span><strong>{{ receipt.payment_reference or '-' }}</strong></p>
+    </div>
+  </section>
+
+  <section class="print-notes">
+    <p class="print-label">Facture concernée</p>
+    <p>Facture <strong>{{ receipt.invoice_number }}</strong> du {{ receipt.invoice_issue_date|datefr }} — montant total de la facture : <strong>{{ receipt.invoice_total|money(currency) }}</strong>.</p>
+  </section>
+
+  <section class="print-bottom">
+    <div class="print-words">
+      <p class="print-label">Montant en lettres</p>
+      <p class="print-words-value">Arrêté le présent reçu à la somme de <strong>{{ amount_words }}</strong>.</p>
+      {% if receipt.note %}
+      <div class="print-notes">
+        <p class="print-label">Note</p>
+        <p>{{ receipt.note }}</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <table class="print-totals">
+      <tr><td>Montant total de la facture</td><td>{{ receipt.invoice_total|money(currency) }}</td></tr>
+      <tr class="grand"><td>Montant du versement</td><td>{{ receipt.payment_amount|money(currency) }}</td></tr>
+      <tr><td>Déjà réglé à ce jour</td><td>{{ receipt.invoice_amount_paid|money(currency) }}</td></tr>
+      <tr class="grand due"><td>Reste à payer à ce jour</td><td>{{ remaining|money(currency) }}</td></tr>
+    </table>
+  </section>
+
+  <section class="print-notes">
+    <p class="print-label">Situation de la facture à ce jour ({{ today|datefr }})</p>
+    {% if remaining <= 0 %}
+    <p><strong>Facture soldée à ce jour.</strong></p>
+    {% else %}
+    <p>Cette facture présente encore un reste à payer de <strong>{{ remaining|money(currency) }}</strong> à ce jour.</p>
+    {% endif %}
+  </section>
+
+  <section class="print-notes">
+    <p>Document attestant de l'enregistrement d'un règlement dans Reglano. Ce reçu ne constitue pas une facture.</p>
+  </section>
+
+  <footer class="print-footer">
+    <p class="print-footer-meta">{{ settings.company_name }} · Reçu {{ receipt.number }} · Facture {{ receipt.invoice_number }}{% if settings.company_email %} · {{ settings.company_email }}{% endif %}{% if settings.company_phone %} · {{ settings.company_phone }}{% endif %}{% if settings.company_website %} · {{ settings.company_website }}{% endif %}</p>
+  </footer>
+</article>
+</body>
+</html>

@@ -6,7 +6,7 @@ import math
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for
 
 from .db import get_db
-from .decorators import admin_required, login_required
+from .decorators import login_required, stock_adjust_required
 from .utils import clean_line, log_activity, parse_int
 
 bp = Blueprint("stock", __name__, url_prefix="/stock")
@@ -177,8 +177,7 @@ class _InsufficientStock(Exception):
 
 @bp.post("")
 @bp.post("/ajuster")
-@login_required
-@admin_required
+@stock_adjust_required
 def adjust():
     db = get_db()
     cid = g.company["id"]

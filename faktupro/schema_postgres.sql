@@ -1,4 +1,4 @@
--- FaktuPro SaaS — schéma PostgreSQL 15+ (cible de migration, voir tools/migrate_sqlite_to_postgres.py)
+﻿-- FaktuPro SaaS — schéma PostgreSQL 15+ (cible de migration, voir tools/migrate_sqlite_to_postgres.py)
 -- Les horodatages restent stockés en texte UTC "YYYY-MM-DD HH:MM:SS" pour rester compatibles
 -- avec les requêtes applicatives existantes.
 
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     session_epoch INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS memberships (
     id BIGSERIAL PRIMARY KEY,
     company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
     UNIQUE (company_id, user_id)
@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS invitations (
     id BIGSERIAL PRIMARY KEY,
     company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     email TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
     token_hash TEXT NOT NULL UNIQUE,
     invited_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
     expires_at TEXT NOT NULL,
@@ -507,3 +507,18 @@ CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_invoice
     ON supplier_payments(company_id, supplier_invoice_id);
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date
     ON supplier_payments(company_id, supplier_id, payment_date);
+
+CREATE TABLE IF NOT EXISTS payment_receipts (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    payment_id BIGINT NOT NULL,
+    number TEXT NOT NULL,
+    issued_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    issued_by BIGINT,
+    note TEXT NOT NULL DEFAULT '' CHECK (note IS NULL OR length(note) <= 200)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_number
+    ON payment_receipts(company_id, number);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment
+    ON payment_receipts(company_id, payment_id);

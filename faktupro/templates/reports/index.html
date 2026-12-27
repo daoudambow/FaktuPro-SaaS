@@ -6,6 +6,7 @@
 {% block page_subtitle %}Analyse de votre activité — situation au {{ today }}{% endblock %}
 
 {% block topbar_actions %}
+{% if g.user.role == 'admin' %}<a class="btn btn-secondary" href="{{ url_for('financial_reports.aging_balance') }}">{{ icon('clock', 17) }} Balance âgée clients</a>{% endif %}
 <a class="btn btn-secondary" href="{{ url_for('reports.export_invoices') }}">{{ icon('download', 17) }} Factures (CSV)</a>
 <a class="btn btn-secondary" href="{{ url_for('reports.export_payments') }}">{{ icon('download', 17) }} Paiements (CSV)</a>
 {% endblock %}

@@ -33,7 +33,7 @@ from .currency import (
     format_money,
 )
 from .db import get_db
-from .decorators import admin_required, login_required
+from .decorators import admin_required, commercial_write_required, login_required, payment_entry_required
 from .stock import record_stock_movement
 from .utils import (
     PAYMENT_METHODS,
@@ -56,6 +56,40 @@ from .utils import (
 
 bp = Blueprint("invoices", __name__, url_prefix="/factures")
 payments_bp = Blueprint("payments", __name__, url_prefix="/paiements")
+receipts_bp = Blueprint("receipts", __name__, url_prefix="/recus")
+
+PAYMENT_METHOD_FR = {
+    "Espèces": "Espèces",
+    "Virement": "Virement",
+    "Wave": "Wave",
+    "Orange Money": "Orange Money",
+    "Chèque": "Chèque",
+    "Autre": "Autre",
+    "Cash": "Espèces",
+    "Bank transfer": "Virement",
+    "Check": "Chèque",
+    "Other": "Autre",
+}
+RECEIPT_NOTE_MAX = 200
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "unique" in text or "duplicate" in text
+
+
+def _next_receipt_number(db, cid: int, year: str) -> str:
+    prefix = f"REC-{year}-"
+    rows = db.execute(
+        "SELECT number FROM payment_receipts WHERE company_id = ? AND number LIKE ?",
+        (cid, prefix + "%"),
+    ).fetchall()
+    max_seq = 0
+    for row in rows:
+        suffix = str(row["number"])[len(prefix):]
+        if suffix.isdigit():
+            max_seq = max(max_seq, int(suffix))
+    return f"{prefix}{max_seq + 1:04d}"
 
 PER_PAGE = 12
 PAYMENTS_PER_PAGE = 15
@@ -561,7 +595,7 @@ def index():
 
 
 @bp.route("/nouvelle", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def create():
     db = get_db()
     cid = g.company["id"]
@@ -636,6 +670,16 @@ def detail(invoice_id: int):
         """,
         (invoice_id, cid),
     ).fetchall()
+    receipt_rows = db.execute(
+        """
+        SELECT r.id, r.payment_id, r.number
+        FROM payment_receipts r
+        JOIN payments p ON p.id = r.payment_id AND p.company_id = r.company_id
+        WHERE r.company_id = ? AND p.invoice_id = ? AND p.company_id = ?
+        """,
+        (cid, invoice_id, cid),
+    ).fetchall()
+    receipts_by_payment = {row["payment_id"]: row for row in receipt_rows}
     reminders = db.execute(
         """
         SELECT r.step, r.sent_at, r.recipient_email
@@ -707,6 +751,7 @@ def detail(invoice_id: int):
         invoice=invoice,
         items=items,
         payments=payments,
+        receipts_by_payment=receipts_by_payment,
         reminders=reminders,
         approvals=approvals,
         pending_approval=pending_approval,
@@ -729,7 +774,7 @@ def detail(invoice_id: int):
 
 
 @bp.post("/<int:invoice_id>/envoyer-email")
-@login_required
+@commercial_write_required
 def envoyer_email(invoice_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -786,7 +831,7 @@ def envoyer_email(invoice_id: int):
 
 
 @bp.route("/<int:invoice_id>/modifier", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def edit(invoice_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -905,7 +950,7 @@ def edit(invoice_id: int):
 
 
 @bp.post("/<int:invoice_id>/valider")
-@login_required
+@commercial_write_required
 def validate(invoice_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -1039,7 +1084,7 @@ def validate(invoice_id: int):
 
 
 @bp.post("/<int:invoice_id>/annuler")
-@login_required
+@commercial_write_required
 def cancel(invoice_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -1102,7 +1147,7 @@ def cancel(invoice_id: int):
 
 
 @bp.post("/<int:invoice_id>/supprimer")
-@login_required
+@commercial_write_required
 def delete(invoice_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -1184,7 +1229,7 @@ def print_view(invoice_id: int):
 
 
 @bp.post("/<int:invoice_id>/paiements")
-@login_required
+@payment_entry_required
 def add_payment(invoice_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -1285,6 +1330,16 @@ def delete_payment(payment_id: int):
     ).fetchone()
     if not invoice:
         abort(404)
+    receipt = db.execute(
+        "SELECT id, number FROM payment_receipts WHERE company_id = ? AND payment_id = ?",
+        (cid, payment_id),
+    ).fetchone()
+    if receipt:
+        flash(
+            f"Ce paiement possède un reçu émis ({receipt['number']}) : il ne peut pas être supprimé.",
+            "error",
+        )
+        return redirect(url_for("invoices.detail", invoice_id=invoice["id"]) + "#paiements")
     if invoice["status"] == "cancelled":
         flash("Impossible de modifier un paiement sur une facture annulée.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice["id"]))
@@ -1368,4 +1423,123 @@ def payments_index():
         pages=pages,
         total=total,
         total_amount=total_amount,
+    )
+
+
+@payments_bp.post("/<int:payment_id>/recu")
+@payment_entry_required
+def issue_receipt(payment_id: int):
+    db = get_db()
+    cid = g.company["id"]
+    payment = db.execute(
+        "SELECT p.*, i.number AS invoice_number FROM payments p "
+        "JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id "
+        "WHERE p.id = ? AND p.company_id = ?",
+        (payment_id, cid),
+    ).fetchone()
+    if not payment:
+        abort(404)
+    existing = db.execute(
+        "SELECT id, number FROM payment_receipts WHERE company_id = ? AND payment_id = ?",
+        (cid, payment_id),
+    ).fetchone()
+    if existing:
+        flash(f"Un reçu a déjà été émis pour ce paiement ({existing['number']}).", "info")
+        return redirect(url_for("receipts.print_view", receipt_id=existing["id"]))
+
+    raw_note = request.form.get("note")
+    note = clean_text(raw_note, RECEIPT_NOTE_MAX + 1) if raw_note else ""
+    if len(note) > RECEIPT_NOTE_MAX:
+        flash(
+            f"La note du reçu ne doit pas dépasser {RECEIPT_NOTE_MAX} caractères.",
+            "error",
+        )
+        return redirect(url_for("invoices.detail", invoice_id=payment["invoice_id"]) + "#paiements")
+
+    year = today_iso()[:4]
+    receipt_id = None
+    receipt_number = None
+    for _attempt in range(5):
+        number = _next_receipt_number(db, cid, year)
+        try:
+            with db:
+                cursor = db.execute(
+                    "INSERT INTO payment_receipts (company_id, payment_id, number, issued_by, note) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (cid, payment_id, number, g.user["id"], note),
+                )
+                receipt_id = cursor.lastrowid
+                log_activity(
+                    db,
+                    "emission_recu",
+                    "paiement",
+                    payment_id,
+                    f"Reçu {number} émis pour la facture {payment['invoice_number']}",
+                )
+            receipt_number = number
+            break
+        except Exception as exc:
+            if not _is_unique_violation(exc):
+                raise
+            existing = db.execute(
+                "SELECT id, number FROM payment_receipts WHERE company_id = ? AND payment_id = ?",
+                (cid, payment_id),
+            ).fetchone()
+            if existing:
+                flash(f"Un reçu a déjà été émis pour ce paiement ({existing['number']}).", "info")
+                return redirect(url_for("receipts.print_view", receipt_id=existing["id"]))
+            continue
+
+    if receipt_id is None:
+        flash("Impossible d'émettre le reçu pour le moment. Veuillez réessayer.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=payment["invoice_id"]) + "#paiements")
+    flash(f"Reçu {receipt_number} émis.", "success")
+    return redirect(url_for("receipts.print_view", receipt_id=receipt_id))
+
+
+@receipts_bp.get("/<int:receipt_id>")
+@login_required
+def print_view(receipt_id: int):
+    db = get_db()
+    cid = g.company["id"]
+    receipt = db.execute(
+        """
+        SELECT r.*, p.amount AS payment_amount, p.currency_code AS payment_currency,
+               p.method AS payment_method, p.reference AS payment_reference,
+               p.paid_at AS payment_paid_at, p.invoice_id AS invoice_id,
+               u.name AS issued_by_name,
+               i.number AS invoice_number, i.issue_date AS invoice_issue_date,
+               i.due_date AS invoice_due_date, i.total AS invoice_total,
+               i.amount_paid AS invoice_amount_paid, i.status AS invoice_status,
+               i.currency_code AS invoice_currency,
+               c.name AS client_name, c.company AS client_company,
+               c.address AS client_address, c.city AS client_city,
+               c.email AS client_email, c.phone AS client_phone,
+               c.ninea AS client_ninea
+        FROM payment_receipts r
+        JOIN payments p ON p.id = r.payment_id AND p.company_id = r.company_id
+        JOIN invoices i ON i.id = p.invoice_id AND i.company_id = r.company_id
+        JOIN clients c ON c.id = i.client_id AND c.company_id = r.company_id
+        LEFT JOIN users u ON u.id = r.issued_by
+        WHERE r.id = ? AND r.company_id = ?
+        """,
+        (receipt_id, cid),
+    ).fetchone()
+    if not receipt:
+        abort(404)
+    settings = get_settings(db)
+    remaining = max(
+        0, int(receipt["invoice_total"] or 0) - int(receipt["invoice_amount_paid"] or 0)
+    )
+    currency = receipt["invoice_currency"] or receipt["payment_currency"] or active_currency_code()
+    method_raw = receipt["payment_method"] or ""
+    return render_template(
+        "receipts/print.html",
+        receipt=receipt,
+        settings=settings,
+        remaining=remaining,
+        currency=currency,
+        amount_words=amount_to_words_currency(int(receipt["payment_amount"]), currency),
+        method_label=PAYMENT_METHOD_FR.get(method_raw, method_raw),
+        today=today_iso(),
     )

@@ -1,4 +1,4 @@
--- FaktuPro SaaS — schéma SQLite multi-entreprises (PRAGMA gérés par db.py)
+﻿-- FaktuPro SaaS — schéma SQLite multi-entreprises (PRAGMA gérés par db.py)
 
 CREATE TABLE IF NOT EXISTS plans (
     code TEXT PRIMARY KEY,
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     session_epoch INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS memberships (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (company_id, user_id)
@@ -278,7 +278,7 @@ CREATE TABLE IF NOT EXISTS invitations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     email TEXT NOT NULL COLLATE NOCASE,
-    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent')),
+    role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'manager', 'cashier')),
     token_hash TEXT NOT NULL UNIQUE,
     invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     expires_at TEXT NOT NULL,
@@ -493,3 +493,18 @@ CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_invoice
     ON supplier_payments(company_id, supplier_invoice_id);
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date
     ON supplier_payments(company_id, supplier_id, payment_date);
+
+CREATE TABLE IF NOT EXISTS payment_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    payment_id INTEGER NOT NULL,
+    number TEXT NOT NULL,
+    issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+    issued_by INTEGER,
+    note TEXT NOT NULL DEFAULT '' CHECK (note IS NULL OR length(note) <= 200)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_number
+    ON payment_receipts(company_id, number);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment
+    ON payment_receipts(company_id, payment_id);

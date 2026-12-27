@@ -84,9 +84,16 @@
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('stock.') }}" href="{{ url_for('stock.index') }}">
         {{ icon('products') }}<span>Stock</span>
       </a>
+      {% if g.user.role in ('admin', 'agent', 'manager') %}
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('reports.') }}" href="{{ url_for('reports.index') }}">
         {{ icon('reports') }}<span>Rapports</span>
       </a>
+      {% endif %}
+      {% if g.user.role in ('admin', 'manager') %}
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('assistant.') }}" href="{{ url_for('assistant.index') }}">
+        {{ icon('reports') }}<span>Assistant</span>
+      </a>
+      {% endif %}
 
       <p class="nav-label">Espace &amp; abonnement</p>
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('billing.') }}" href="{{ url_for('billing.index') }}">
@@ -144,7 +151,7 @@
         <span class="avatar">{{ g.user.name|initials }}</span>
         <span class="user-chip-text">
           <strong>{{ g.user.name }}</strong>
-          <small>{{ 'Administrateur' if g.user.role == 'admin' else 'Agent' }}{% if g.user.is_superadmin %} · Superadmin{% endif %}</small>
+          <small>{{ role_labels.get(g.user.role, 'Agent') }}{% if g.user.is_superadmin %} · Superadmin{% endif %}</small>
         </span>
       </a>
       <form method="post" action="{{ url_for('auth.logout') }}">

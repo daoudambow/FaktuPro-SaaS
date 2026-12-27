@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -1680,6 +1681,15 @@ class SupplierTests(unittest.TestCase):
             check=True,
         )
         old_schema = result.stdout
+        # Si HEAD contient déjà le lot Fournisseurs (commit local), on retire son bloc
+        # pour simuler l'ancienne base et vérifier la migration.
+        old_schema = re.sub(
+            r"\nCREATE TABLE IF NOT EXISTS suppliers \([\s\S]*?"
+            r"CREATE INDEX IF NOT EXISTS idx_supplier_payments_company_supplier_date\s+"
+            r"ON supplier_payments\(company_id, supplier_id, payment_date\);",
+            "",
+            old_schema,
+        )
         self.assertNotIn("CREATE TABLE IF NOT EXISTS suppliers", old_schema)
         legacy_path = os.path.join(self._tmp.name, "legacy_schema.sqlite")
         conn = sqlite3.connect(legacy_path)

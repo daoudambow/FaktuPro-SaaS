@@ -43,7 +43,12 @@ QUOTE_STATUS_LABELS = {
 }
 STATUS_LABELS.update(QUOTE_STATUS_LABELS)
 
-ROLE_LABELS = {"admin": "Administrateur", "agent": "Agent"}
+ROLE_LABELS = {
+    "admin": "Administrateur",
+    "agent": "Agent",
+    "manager": "Gestionnaire",
+    "cashier": "Comptable / Caissier",
+}
 
 DEFAULT_SETTINGS = {
     "reminders_enabled": "0",

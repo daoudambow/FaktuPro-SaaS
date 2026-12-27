@@ -26,7 +26,7 @@
     <dl class="meta-grid company-card-meta">
       <div><dt>Devise de base</dt><dd>{{ co.base_currency }}</dd></div>
       <div><dt>Formule</dt><dd>{{ co.plan_name or 'Sans abonnement' }}</dd></div>
-      <div><dt>Mon rôle</dt><dd>{{ 'Administrateur' if co.membership_role == 'admin' else 'Agent' }}</dd></div>
+      <div><dt>Mon rôle</dt><dd>{{ role_labels.get(co.membership_role, 'Agent') }}</dd></div>
       <div>
         <dt>Abonnement</dt>
         <dd>

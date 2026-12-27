@@ -17,7 +17,7 @@ from .currency import (
     format_money,
 )
 from .db import get_db
-from .decorators import login_required
+from .decorators import commercial_write_required, login_required
 from .documents_email import (
     QUOTE_EMAIL_STATUSES,
     build_quote_email,
@@ -387,7 +387,7 @@ def index():
 
 
 @bp.route("/nouveau", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def create():
     db = get_db()
     cid = g.company["id"]
@@ -464,7 +464,7 @@ def detail(quote_id: int):
 
 
 @bp.post("/<int:quote_id>/envoyer-email")
-@login_required
+@commercial_write_required
 def envoyer_email(quote_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -517,7 +517,7 @@ def envoyer_email(quote_id: int):
 
 
 @bp.route("/<int:quote_id>/modifier", methods=["GET", "POST"])
-@login_required
+@commercial_write_required
 def edit(quote_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -605,7 +605,7 @@ def edit(quote_id: int):
 
 
 @bp.post("/<int:quote_id>/supprimer")
-@login_required
+@commercial_write_required
 def delete(quote_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -631,7 +631,7 @@ def delete(quote_id: int):
 
 
 @bp.post("/<int:quote_id>/accepter")
-@login_required
+@commercial_write_required
 def accept(quote_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -658,7 +658,7 @@ def accept(quote_id: int):
 
 
 @bp.post("/<int:quote_id>/refuser")
-@login_required
+@commercial_write_required
 def refuse(quote_id: int):
     db = get_db()
     cid = g.company["id"]
@@ -764,7 +764,7 @@ def _log_conversion(db, quote, invoice_id: int, number: str) -> None:
 
 
 @bp.post("/<int:quote_id>/convertir")
-@login_required
+@commercial_write_required
 def convert(quote_id: int):
     db = get_db()
     cid = g.company["id"]
