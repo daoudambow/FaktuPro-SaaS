@@ -66,6 +66,9 @@
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('quotes.') }}" href="{{ url_for('quotes.index') }}">
         {{ icon('invoice') }}<span>Devis</span>
       </a>
+      <a class="nav-link {{ 'active' if request.endpoint == 'reminders.history' }}" href="{{ url_for('reminders.history') }}">
+        {{ icon('send') }}<span>Relances</span>
+      </a>
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('payments.') }}" href="{{ url_for('payments.payments_index') }}">
         {{ icon('payment') }}<span>Paiements</span>
       </a>

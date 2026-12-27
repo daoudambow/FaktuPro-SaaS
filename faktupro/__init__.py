@@ -180,6 +180,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(billing_bp)
     app.register_blueprint(platform_bp)
 
+    from .reminders import step_label as reminder_step_label
+
     # Filtres Jinja
     app.jinja_env.filters["fcfa"] = fcfa_filter
     app.jinja_env.filters["money"] = money_filter
@@ -194,6 +196,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.jinja_env.filters["datetimefr"] = datetimefr_filter
     app.jinja_env.filters["initials"] = initials_filter
     app.jinja_env.filters["status_label"] = status_label_filter
+    app.jinja_env.filters["reminder_step_label"] = reminder_step_label
 
     def csrf_token() -> str:
         token = session.get("_csrf")

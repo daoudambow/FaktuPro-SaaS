@@ -469,6 +469,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
             "idempotency_key": "TEXT",
         },
+        "reminders": {
+            "sent_at": "TEXT",
+            "recipient_email": "TEXT",
+        },
     }
     for table, cols in additions.items():
         if not _table_exists(conn, table):
@@ -521,6 +525,10 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
         "payments": {
             "currency_code": "TEXT NOT NULL DEFAULT 'XOF'",
             "idempotency_key": "TEXT",
+        },
+        "reminders": {
+            "sent_at": "TEXT",
+            "recipient_email": "TEXT",
         },
     }
     for table, cols in additions.items():

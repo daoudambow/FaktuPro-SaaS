@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from invite_helper import add_member  # noqa: E402
 from faktupro import create_app, invoices, reminders  # noqa: E402
 from faktupro.backups import create_backup  # noqa: E402
 from faktupro.emails import absolute_url  # noqa: E402
-from faktupro.db import get_db  # noqa: E402
+from faktupro.db import get_db, init_db  # noqa: E402
 from faktupro.utils import PAYMENT_METHODS  # noqa: E402
 from tools.test_restauration import drill  # noqa: E402
 from faktupro.tokens import create_invitation  # noqa: E402
@@ -1065,6 +1065,235 @@ class SaaSTestCase(unittest.TestCase):
         self.login()
         self.post(f"/factures/{new}/valider")
         self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (new,))["status"], "sent")
+
+    # ------------------------------------------------------------------
+    # Historique et personnalisation des relances
+    # ------------------------------------------------------------------
+    def test_reminders_history_success_failure_and_retry(self):
+        invoice_id, client_id = self.issued_invoice()
+        self.execute("UPDATE clients SET email = ? WHERE id = ?", ("destinataire@exemple.test", client_id))
+        self.post("/admin/relances", {"enabled": "1"})
+        due = date.fromisoformat(self.due_iso)
+
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=False):
+            self.assertEqual(reminders.run(get_db(), due + timedelta(days=3)), 0)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM reminders")["n"], 0)
+        detail = self.get(f"/factures/{invoice_id}").get_data(as_text=True)
+        self.assertIn("Aucune relance envoyée pour le moment.", detail)
+
+        with self.app.app_context(), mock.patch.object(
+            reminders, "send_email", side_effect=RuntimeError("SMTP indisponible")
+        ):
+            self.assertEqual(reminders.run(get_db(), due + timedelta(days=3)), 0)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM reminders")["n"], 0)
+
+        before = datetime.now(timezone.utc) - timedelta(seconds=5)
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=True) as send:
+            self.assertEqual(reminders.run(get_db(), due + timedelta(days=3)), 1)
+        after = datetime.now(timezone.utc) + timedelta(seconds=5)
+        self.assertEqual(send.call_count, 1)
+
+        row = self.query_one("SELECT * FROM reminders WHERE invoice_id = ?", (invoice_id,))
+        self.assertIsNotNone(row)
+        self.assertEqual(row["step"], 3)
+        self.assertEqual(row["recipient_email"], "destinataire@exemple.test")
+        sent_at = datetime.strptime(row["sent_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        self.assertGreaterEqual(sent_at, before)
+        self.assertLessEqual(sent_at, after)
+
+        detail = self.get(f"/factures/{invoice_id}").get_data(as_text=True)
+        self.assertIn("Historique des relances", detail)
+        self.assertIn("Première relance (J+3)", detail)
+        self.assertIn("destinataire@exemple.test", detail)
+        self.assertNotIn("Aucune relance envoyée pour le moment.", detail)
+
+        printed = self.get(f"/factures/{invoice_id}/impression").get_data(as_text=True)
+        self.assertNotIn("Historique des relances", printed)
+        self.assertNotIn("Première relance (J+3)", printed)
+
+    def test_reminders_history_labels_and_duplicate_once(self):
+        invoice_id, client_id = self.issued_invoice()
+        self.execute("UPDATE clients SET email = ? WHERE id = ?", ("rappels@exemple.test", client_id))
+        self.post("/admin/relances", {"enabled": "1"})
+        due = date.fromisoformat(self.due_iso)
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=True) as send:
+            db = get_db()
+            self.assertEqual(reminders.run(db, due - timedelta(days=2)), 1)
+            self.assertEqual(reminders.run(db, due - timedelta(days=2)), 0)
+            self.assertEqual(reminders.run(db, due + timedelta(days=3)), 1)
+            self.assertEqual(reminders.run(db, due + timedelta(days=3)), 0)
+            self.assertEqual(reminders.run(db, due + timedelta(days=10)), 1)
+            self.assertEqual(reminders.run(db, due + timedelta(days=10)), 0)
+        self.assertEqual(send.call_count, 3)
+        rows = self.query_all("SELECT step FROM reminders WHERE invoice_id = ? ORDER BY step", (invoice_id,))
+        self.assertEqual([r["step"] for r in rows], [-3, 3, 10])
+
+        labels = (
+            "Rappel avant échéance (J-3)",
+            "Première relance (J+3)",
+            "Deuxième relance (J+10)",
+        )
+        detail = self.get(f"/factures/{invoice_id}").get_data(as_text=True)
+        for label in labels:
+            self.assertEqual(detail.count(label), 1, label)
+        history = self.get("/relances").get_data(as_text=True)
+        for label in labels:
+            self.assertEqual(history.count(label), 1, label)
+        invoice = self.query_one("SELECT number FROM invoices WHERE id = ?", (invoice_id,))
+        self.assertIn(invoice["number"], history)
+        self.assertIn("Client Origine", history)
+        self.assertIn("4 000 FCFA", history)
+        self.assertIn("Client Origine", self.get("/relances?q=Origine").get_data(as_text=True))
+        self.assertNotIn("Client Origine", self.get("/relances?q=Introuvable").get_data(as_text=True))
+
+    def test_reminders_custom_message_in_email(self):
+        invoice_id, client_id = self.issued_invoice()
+        self.execute("UPDATE clients SET email = ? WHERE id = ?", ("client@exemple.test", client_id))
+        custom = "Merci de régler par virement ou Wave à l’attention du service comptable."
+        self.post("/admin/relances", {"enabled": "1", "reminders_custom_message": custom})
+        cid = self.company_id()
+        saved = self.query_one(
+            "SELECT value FROM settings WHERE company_id = ? AND key = 'reminders_custom_message'", (cid,)
+        )
+        self.assertEqual(saved["value"], custom)
+        page = self.get("/admin/parametres").get_data(as_text=True)
+        self.assertIn("Message ajouté en fin des e-mails de rappel (facultatif)", page)
+        self.assertIn(custom, page)
+        self.assertIn("Ne pas relancer ce client", page)
+
+        due = date.fromisoformat(self.due_iso)
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=True) as send:
+            self.assertEqual(reminders.run(get_db(), due + timedelta(days=3)), 1)
+        body = send.call_args[0][2]
+        self.assertIn(custom, body)
+        self.assertIn("facture", body)
+
+        self.post("/admin/relances", {"enabled": "1", "reminders_custom_message": ""})
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=True) as send2:
+            self.assertEqual(reminders.run(get_db(), due + timedelta(days=10)), 1)
+        body2 = send2.call_args[0][2]
+        self.assertNotIn(custom, body2)
+        self.assertIn("facture", body2)
+
+        self.post("/admin/relances", {"enabled": "1", "reminders_custom_message": '<script>alert("x")</script>'})
+        page = self.get("/admin/parametres").get_data(as_text=True)
+        self.assertNotIn('<script>alert("x")</script>', page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_reminders_history_access_roles_and_company_isolation(self):
+        invoice_id, client_id = self.issued_invoice()
+        self.execute("UPDATE clients SET email = ? WHERE id = ?", ("client-a@exemple.test", client_id))
+        invoice = self.query_one("SELECT number FROM invoices WHERE id = ?", (invoice_id,))
+        self.post("/admin/relances", {"enabled": "1"})
+        due = date.fromisoformat(self.due_iso)
+        with self.app.app_context(), mock.patch.object(reminders, "send_email", return_value=True):
+            self.assertEqual(reminders.run(get_db(), due + timedelta(days=3)), 1)
+
+        admin_page = self.get("/relances")
+        self.assertEqual(admin_page.status_code, 200)
+        admin_html = admin_page.get_data(as_text=True)
+        self.assertIn("Première relance (J+3)", admin_html)
+        self.assertIn(invoice["number"], admin_html)
+        self.assertIn("client-a@exemple.test", admin_html)
+
+        self.add_member("agent-a@faktupro.test")
+        self.logout()
+        self.login("agent-a@faktupro.test", "AgentPass123")
+        agent_page = self.get("/relances")
+        self.assertEqual(agent_page.status_code, 200)
+        self.assertIn("Première relance (J+3)", agent_page.get_data(as_text=True))
+        agent_detail = self.get(f"/factures/{invoice_id}")
+        self.assertEqual(agent_detail.status_code, 200)
+        self.assertIn("Première relance (J+3)", agent_detail.get_data(as_text=True))
+
+        self.logout()
+        self.login()
+        resp = self.post(
+            "/entreprises/nouvelle",
+            {"name": "Beta SARL", "legal_form": "SARL", "country": "Côte d'Ivoire", "base_currency": "XOF"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.current_company_id(), self.company_id("Beta SARL"))
+        b_page = self.get("/relances")
+        self.assertEqual(b_page.status_code, 200)
+        b_html = b_page.get_data(as_text=True)
+        self.assertNotIn("client-a@exemple.test", b_html)
+        self.assertNotIn(invoice["number"], b_html)
+        self.assertNotIn("Première relance (J+3)", b_html)
+        self.assertIn("Aucune relance envoyée pour le moment.", b_html)
+        self.assertNotIn(
+            "client-a@exemple.test",
+            self.get(f"/relances?q={invoice['number']}").get_data(as_text=True),
+        )
+        self.assertNotIn("Client Origine", self.get("/relances?q=Origine").get_data(as_text=True))
+        self.assertEqual(self.get(f"/factures/{invoice_id}").status_code, 404)
+
+        self.add_member("agent-b@faktupro.test")
+        self.logout()
+        self.login("agent-b@faktupro.test", "AgentPass123")
+        b_agent_html = self.get("/relances").get_data(as_text=True)
+        self.assertNotIn("client-a@exemple.test", b_agent_html)
+        self.assertNotIn(invoice["number"], b_agent_html)
+        self.assertEqual(self.get(f"/factures/{invoice_id}").status_code, 404)
+
+        self.logout()
+        anonymous = self.app.test_client().get("/relances")
+        self.assertEqual(anonymous.status_code, 302)
+        self.assertIn("/login", anonymous.headers["Location"])
+
+    def test_reminders_migration_is_idempotent_and_preserves_rows(self):
+        from faktupro.utils import DEFAULT_SETTINGS
+
+        self.assertEqual(DEFAULT_SETTINGS.get("reminders_custom_message"), "")
+        legacy = os.path.join(self._tmp.name, "legacy_reminders.sqlite")
+        conn = sqlite3.connect(legacy)
+        try:
+            conn.execute(
+                "CREATE TABLE settings (company_id INTEGER NOT NULL, key TEXT NOT NULL, "
+                "value TEXT NOT NULL DEFAULT '', PRIMARY KEY (company_id, key))"
+            )
+            conn.execute(
+                "CREATE TABLE reminders (invoice_id INTEGER NOT NULL, step INTEGER NOT NULL, "
+                "sent_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE (invoice_id, step))"
+            )
+            conn.execute(
+                "INSERT INTO settings (company_id, key, value) VALUES (1, 'reminders_enabled', '1')"
+            )
+            conn.execute(
+                "INSERT INTO settings (company_id, key, value) "
+                "VALUES (1, 'reminders_custom_message', 'Message existant')"
+            )
+            conn.execute(
+                "INSERT INTO reminders (invoice_id, step, sent_at) VALUES (1, 3, '2026-12-01 10:00:00')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        init_db(legacy)
+        init_db(legacy)
+        conn = sqlite3.connect(legacy)
+        conn.row_factory = sqlite3.Row
+        try:
+            columns = {row["name"]: row for row in conn.execute("PRAGMA table_info(reminders)").fetchall()}
+            self.assertIn("sent_at", columns)
+            self.assertIn("recipient_email", columns)
+            self.assertEqual(columns["recipient_email"]["type"], "TEXT")
+            self.assertEqual(columns["recipient_email"]["notnull"], 0)
+            self.assertIsNone(columns["recipient_email"]["dflt_value"])
+            reminder_rows = conn.execute("SELECT * FROM reminders").fetchall()
+            self.assertEqual(len(reminder_rows), 1)
+            self.assertEqual(reminder_rows[0]["sent_at"], "2026-12-01 10:00:00")
+            self.assertIsNone(reminder_rows[0]["recipient_email"])
+            settings_rows = conn.execute(
+                "SELECT key, value FROM settings WHERE company_id = 1 ORDER BY key"
+            ).fetchall()
+            self.assertEqual(
+                [(row["key"], row["value"]) for row in settings_rows],
+                [("reminders_custom_message", "Message existant"), ("reminders_enabled", "1")],
+            )
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

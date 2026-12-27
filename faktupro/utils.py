@@ -45,6 +45,7 @@ ROLE_LABELS = {"admin": "Administrateur", "agent": "Agent"}
 
 DEFAULT_SETTINGS = {
     "reminders_enabled": "0",
+    "reminders_custom_message": "",
     # Identité et coordonnées de l'entreprise
     "company_name": "Mon Entreprise",
     "company_legal_form": "SARL",

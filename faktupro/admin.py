@@ -488,12 +488,21 @@ def currency_delete(code: str):
 @admin_required
 def toggle_reminders():
     db = get_db()
+    cid = g.company["id"]
     value = "1" if request.form.get("enabled") else "0"
     db.execute(
         "INSERT INTO settings (company_id, key, value) VALUES (?, 'reminders_enabled', ?) "
         "ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value",
-        (g.company["id"], value),
+        (cid, value),
     )
+    if "reminders_custom_message" in request.form:
+        custom_message = clean_text(request.form.get("reminders_custom_message"), 500)
+        custom_message = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", custom_message)
+        db.execute(
+            "INSERT INTO settings (company_id, key, value) VALUES (?, 'reminders_custom_message', ?) "
+            "ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value",
+            (cid, custom_message),
+        )
     log_activity(db, "modification", "parametres", None, f"Relances automatiques : {value}")
     db.commit()
     flash("Relances automatiques " + ("activées." if value == "1" else "désactivées."), "success")

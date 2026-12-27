@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Relances{% endblock %}
+{% block page_title %}Relances{% endblock %}
+{% block page_subtitle %}{{ total }} relance{{ 's' if total != 1 }} envoyée{{ 's' if total != 1 }}{% endblock %}
+
+{% block content %}
+<div class="toolbar">
+  <form class="search-form" method="get" action="{{ url_for('reminders.history') }}" role="search">
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom du client ou numéro de facture…" aria-label="Rechercher une relance">
+    </span>
+    <button class="btn btn-secondary" type="submit">Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('reminders.history') }}">Réinitialiser</a>{% endif %}
+  </form>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Historique des relances</h2>
+      <p class="card-sub">Rappels e-mail réellement envoyés aux clients de votre entreprise, du plus récent au plus ancien.</p>
+    </div>
+  </div>
+  {% if reminders %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Date d'envoi</th>
+          <th>Facture</th>
+          <th>Client</th>
+          <th>Palier</th>
+          <th>E-mail du destinataire</th>
+          <th class="num">Montant</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in reminders %}
+        <tr>
+          <td class="nowrap">{{ r.sent_at|datetimefr }}</td>
+          <td><a class="link strong nowrap" href="{{ url_for('invoices.detail', invoice_id=r.invoice_id) }}">{{ r.number }}</a></td>
+          <td>{{ r.client_name }}</td>
+          <td><span class="badge">{{ r.step|reminder_step_label }}</span></td>
+          <td>{{ r.recipient_email or '—' }}</td>
+          <td class="num nowrap strong">{{ r.total|money(r.currency_code) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state empty-state-sm">
+    {% if q %}
+    <p class="muted">Aucune relance ne correspond à votre recherche.</p>
+    {% else %}
+    <p class="muted">Aucune relance envoyée pour le moment.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -368,6 +368,7 @@ CREATE INDEX IF NOT EXISTS idx_backup_codes_user ON user_backup_codes(user_id, u
 CREATE TABLE IF NOT EXISTS reminders (
     invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
     step INTEGER NOT NULL,
-    sent_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    sent_at TEXT,
+    recipient_email TEXT,
     UNIQUE (invoice_id, step)
 );

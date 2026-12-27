@@ -292,6 +292,12 @@
   <h2>Relances automatiques</h2>
   <p>E-mail au client 3 jours avant l'échéance, puis 3 et 10 jours après.</p>
   <label class="checkbox"><input type="checkbox" name="enabled" value="1" {{ 'checked' if app_settings.reminders_enabled == '1' }}> Activer les relances</label>
+  <div class="field">
+    <label for="reminders_custom_message">Message ajouté en fin des e-mails de rappel (facultatif)</label>
+    <textarea class="input textarea" id="reminders_custom_message" name="reminders_custom_message" rows="3" maxlength="500" placeholder="Exemple : Merci de régler par virement ou Wave à l’attention du service comptable.">{{ app_settings.reminders_custom_message }}</textarea>
+    <p class="hint">Exemple : « Merci de régler par virement ou Wave à l’attention du service comptable. » Ce texte est ajouté au message standard sans modifier les montants de la facture.</p>
+  </div>
+  <p class="hint card-hint">Calendrier des rappels : 3 jours avant l'échéance (J-3), puis 3 jours (J+3) et 10 jours (J+10) après. Les factures payées ou annulées ne sont jamais relancées. Un client peut être exclu via « Ne pas relancer ce client » sur sa fiche, et un rappel est envoyé au maximum une fois par palier. L'envoi automatique fonctionne lorsque la tâche planifiée quotidienne du serveur est configurée.</p>
   <button class="btn btn-primary">Enregistrer</button>
 </form>
 {% endblock %}

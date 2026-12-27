@@ -582,6 +582,16 @@ def detail(invoice_id: int):
         """,
         (invoice_id, cid),
     ).fetchall()
+    reminders = db.execute(
+        """
+        SELECT r.step, r.sent_at, r.recipient_email
+        FROM reminders r
+        JOIN invoices i ON i.id = r.invoice_id AND i.company_id = ?
+        WHERE r.invoice_id = ? AND r.sent_at IS NOT NULL
+        ORDER BY r.sent_at DESC, r.step DESC
+        """,
+        (cid, invoice_id),
+    ).fetchall()
     invoice, _ = snapshot.apply(invoice)
     remaining = max(0, invoice["total"] - invoice["amount_paid"])
     return render_template(
@@ -589,6 +599,7 @@ def detail(invoice_id: int):
         invoice=invoice,
         items=items,
         payments=payments,
+        reminders=reminders,
         remaining=remaining,
         payment_methods=PAYMENT_METHODS,
         today=today_iso(),
