@@ -176,4 +176,26 @@
     </section>
   </div>
 </div>
+
+{% if quote.status in ('draft', 'accepted') %}
+<section class="card" id="envoi-email">
+  <div class="card-head">
+    <div>
+      <h2>Envoyer par e-mail au client</h2>
+      <p class="card-sub">Récapitulatif du devis en texte brut</p>
+    </div>
+  </div>
+  <form method="post" action="{{ url_for('quotes.envoyer_email', quote_id=quote.id) }}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="to_email">Adresse e-mail du client <span class="req">*</span></label>
+      <input class="input" type="email" id="to_email" name="to_email" maxlength="254" value="{{ quote.client_email or '' }}" required>
+    </div>
+    <p class="hint">Vérifiez l'adresse e-mail avant d'envoyer. Cet envoi vous est immédiatement confirmé à l'écran, sans modifier le statut ni le montant du devis. Le récapitulatif est envoyé en texte (le PDF imprimé depuis le navigateur n'y est pas joint automatiquement).</p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{ icon('mail', 16) }} Envoyer l'e-mail maintenant</button>
+    </div>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

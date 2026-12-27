@@ -18,6 +18,12 @@ from .currency import (
 )
 from .db import get_db
 from .decorators import login_required
+from .documents_email import (
+    QUOTE_EMAIL_STATUSES,
+    build_quote_email,
+    clean_recipient,
+)
+from .emails import send_email
 from .invoices import (
     company_currencies,
     compute_totals,
@@ -455,6 +461,59 @@ def detail(quote_id: int):
         items=items,
         linked_invoice=linked_invoice,
     )
+
+
+@bp.post("/<int:quote_id>/envoyer-email")
+@login_required
+def envoyer_email(quote_id: int):
+    db = get_db()
+    cid = g.company["id"]
+    quote = db.execute(
+        """
+        SELECT q.*, c.name AS client_name, c.company AS client_company, c.email AS client_email
+        FROM quotes q
+        JOIN clients c ON c.id = q.client_id AND c.company_id = q.company_id
+        WHERE q.id = ? AND q.company_id = ?
+        """,
+        (quote_id, cid),
+    ).fetchone()
+    if not quote:
+        abort(404)
+    if quote["status"] not in QUOTE_EMAIL_STATUSES:
+        flash("Ce document n'est pas dans un statut permettant cet envoi.", "error")
+        return redirect(url_for("quotes.detail", quote_id=quote_id))
+    to_email = clean_recipient(request.form.get("to_email"))
+    if not to_email:
+        flash("Adresse e-mail invalide. Vérifiez le destinataire.", "error")
+        return redirect(url_for("quotes.detail", quote_id=quote_id))
+    items = db.execute(
+        "SELECT * FROM quote_items WHERE quote_id = ? AND company_id = ? ORDER BY position, id",
+        (quote_id, cid),
+    ).fetchall()
+    subject, body = build_quote_email(quote, items, get_settings(db))
+    try:
+        ok = bool(send_email(to_email, subject, body))
+    except Exception:
+        current_app.logger.exception(
+            "Échec de l'envoi e-mail du devis %s", quote["number"]
+        )
+        ok = False
+    if ok:
+        with db:
+            log_activity(
+                db,
+                "envoi_email",
+                "devis",
+                quote_id,
+                f"Envoi du devis {quote['number']} par e-mail à {to_email}",
+            )
+        flash(f"E-mail envoyé à {to_email}.", "success")
+    else:
+        flash(
+            "L'envoi de l'e-mail n'a pas abouti. Vérifiez la configuration SMTP ou réessayez.",
+            "error",
+        )
+    return redirect(url_for("quotes.detail", quote_id=quote_id))
 
 
 @bp.route("/<int:quote_id>/modifier", methods=["GET", "POST"])

@@ -6,10 +6,16 @@ import re
 import secrets
 from decimal import Decimal, ROUND_HALF_UP
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from . import snapshot
 from .billing import quota_problem
+from .documents_email import (
+    INVOICE_EMAIL_STATUSES,
+    build_invoice_email,
+    clean_recipient,
+)
+from .emails import send_email
 from .credit_approvals import (
     STATUS_LABELS as CREDIT_APPROVAL_LABELS,
     client_exposure_base,
@@ -720,6 +726,63 @@ def detail(invoice_id: int):
         wa_reminder_url=wa_reminder_url,
         wa_reminder_text=wa_reminder_text,
     )
+
+
+@bp.post("/<int:invoice_id>/envoyer-email")
+@login_required
+def envoyer_email(invoice_id: int):
+    db = get_db()
+    cid = g.company["id"]
+    invoice = db.execute(
+        """
+        SELECT i.*, c.name AS client_name, c.company AS client_company, c.email AS client_email
+        FROM invoices i
+        JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
+        WHERE i.id = ? AND i.company_id = ?
+        """,
+        (invoice_id, cid),
+    ).fetchone()
+    if not invoice:
+        abort(404)
+    if invoice["status"] not in INVOICE_EMAIL_STATUSES:
+        flash("Ce document n'est pas dans un statut permettant cet envoi.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    to_email = clean_recipient(request.form.get("to_email"))
+    if not to_email:
+        flash("Adresse e-mail invalide. Vérifiez le destinataire.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    items = db.execute(
+        "SELECT * FROM invoice_items WHERE invoice_id = ? AND company_id = ? ORDER BY position, id",
+        (invoice_id, cid),
+    ).fetchall()
+    invoice_view, invoice_settings = snapshot.apply(invoice, get_settings(db))
+    remaining = max(
+        0, int(invoice_view["total"] or 0) - int(invoice_view["amount_paid"] or 0)
+    )
+    subject, body = build_invoice_email(invoice_view, items, remaining, invoice_settings)
+    try:
+        ok = bool(send_email(to_email, subject, body))
+    except Exception:
+        current_app.logger.exception(
+            "Échec de l'envoi e-mail de la facture %s", invoice["number"]
+        )
+        ok = False
+    if ok:
+        with db:
+            log_activity(
+                db,
+                "envoi_email",
+                "facture",
+                invoice_id,
+                f"Envoi de la facture {invoice['number']} par e-mail à {to_email}",
+            )
+        flash(f"E-mail envoyé à {to_email}.", "success")
+    else:
+        flash(
+            "L'envoi de l'e-mail n'a pas abouti. Vérifiez la configuration SMTP ou réessayez.",
+            "error",
+        )
+    return redirect(url_for("invoices.detail", invoice_id=invoice_id))
 
 
 @bp.route("/<int:invoice_id>/modifier", methods=["GET", "POST"])
