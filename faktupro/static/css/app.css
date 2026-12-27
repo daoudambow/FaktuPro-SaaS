@@ -799,6 +799,9 @@ input[type="file"].input { padding: 7px 10px; }
 .badge-partial { background: #fff7ed; color: #b45309; border-color: #fed7aa; }
 .badge-paid { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
 .badge-cancelled { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.badge-accepted { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.badge-refused { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.badge-converted { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
 .badge-service { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
 .badge-product { background: #ecfeff; color: #0e7490; border-color: #a5f3fc; }
 .badge-admin { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }

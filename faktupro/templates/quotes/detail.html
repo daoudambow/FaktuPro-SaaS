@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}{{ quote.number }}{% endblock %}
+{% block page_title %}Devis {{ quote.number }}{% endblock %}
+{% block page_subtitle %}{{ quote.client_name }}{% if quote.client_company %} · {{ quote.client_company }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('quotes.index') }}">{{ icon('arrow-left', 17) }} Devis</a>
+{% if quote.status == 'draft' %}
+<a class="btn btn-secondary" href="{{ url_for('quotes.edit', quote_id=quote.id) }}">{{ icon('edit', 17) }} Modifier</a>
+{% endif %}
+<a class="btn btn-primary" href="{{ url_for('quotes.print_view', quote_id=quote.id) }}" target="_blank" rel="noopener">{{ icon('print', 17) }} Imprimer</a>
+{% endblock %}
+
+{% block content %}
+{% if quote.status == 'draft' %}
+<section class="action-banner">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-info">{{ icon('invoice', 20) }}</span>
+    <div>
+      <strong>Devis en brouillon</strong>
+      <p class="muted small">Modifiable et supprimable librement. Ce devis n'affecte ni le stock, ni le chiffre d'affaires, ni les paiements.</p>
+    </div>
+  </div>
+  <div class="action-buttons">
+    <form method="post" action="{{ url_for('quotes.accept', quote_id=quote.id) }}" data-confirm="Accepter le devis {{ quote.number }} ? Vous pourrez ensuite le convertir en facture brouillon." data-confirm-ok="Accepter">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-primary">{{ icon('check-circle', 16) }} Accepter le devis</button>
+    </form>
+    <form method="post" action="{{ url_for('quotes.refuse', quote_id=quote.id) }}" data-confirm="Marquer le devis {{ quote.number }} comme refusé ?" data-confirm-variant="danger" data-confirm-ok="Refuser">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Refuser</button>
+    </form>
+    <form method="post" action="{{ url_for('quotes.delete', quote_id=quote.id) }}" data-confirm="Supprimer définitivement le brouillon {{ quote.number }} ?" data-confirm-variant="danger" data-confirm-ok="Supprimer">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger-ghost">{{ icon('trash', 16) }} Supprimer</button>
+    </form>
+  </div>
+</section>
+{% elif quote.status == 'accepted' %}
+<section class="action-banner">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-info">{{ icon('check-circle', 20) }}</span>
+    <div>
+      <strong>Devis accepté</strong>
+      <p class="muted small">Accepté le {{ quote.accepted_at|datetimefr }}. La conversion crée une facture en brouillon, sans effet sur le stock tant qu'elle n'est pas validée. Ce devis n'est plus modifiable.</p>
+    </div>
+  </div>
+  <div class="action-buttons">
+    <form method="post" action="{{ url_for('quotes.convert', quote_id=quote.id) }}" data-confirm="Convertir le devis {{ quote.number }} en facture brouillon ?" data-confirm-ok="Convertir">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-primary">{{ icon('invoice', 16) }} Convertir en facture</button>
+    </form>
+    <form method="post" action="{{ url_for('quotes.refuse', quote_id=quote.id) }}" data-confirm="Marquer le devis {{ quote.number }} comme refusé ?" data-confirm-variant="danger" data-confirm-ok="Refuser">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger-ghost">{{ icon('ban', 16) }} Refuser</button>
+    </form>
+  </div>
+</section>
+{% elif quote.status == 'refused' %}
+<section class="action-banner action-banner-warn">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-warn">{{ icon('ban', 20) }}</span>
+    <div>
+      <strong>Devis refusé</strong>
+      <p class="muted small">Refusé le {{ quote.refused_at|datetimefr }}. Ce devis ne peut plus être modifié ni converti.</p>
+    </div>
+  </div>
+</section>
+{% elif quote.status == 'converted' %}
+<section class="action-banner action-banner-success">
+  <div class="action-banner-text">
+    <span class="action-icon action-icon-success">{{ icon('check-circle', 20) }}</span>
+    <div>
+      <strong>Devis converti en facture</strong>
+      <p class="muted small">Converti le {{ quote.converted_at|datetimefr }}. Ce devis est désormais figé.</p>
+    </div>
+  </div>
+  {% if linked_invoice %}
+  <div class="action-buttons">
+    <a class="btn btn-primary" href="{{ url_for('invoices.detail', invoice_id=linked_invoice.id) }}">{{ icon('invoice', 16) }} Voir la facture {{ linked_invoice.number }}</a>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card invoice-head-card">
+  <div class="invoice-title">
+    <div>
+      <span class="eyebrow">Devis</span>
+      <h2>{{ quote.number }} {{ m.status_badge(quote.status) }}</h2>
+      <p class="muted small">Créé le {{ quote.created_at|datetimefr }}{% if quote.creator_name %} par {{ quote.creator_name }}{% endif %}</p>
+    </div>
+    <div class="invoice-total-hero">
+      <span>Total TTC</span>
+      <strong>{{ quote.total|money(quote.currency_code) }}</strong>
+      {% if quote.status == 'draft' and quote.valid_until and quote.valid_until < today_iso %}<span class="badge badge-cancelled">Expiré</span>{% endif %}
+    </div>
+  </div>
+
+  <div class="invoice-meta-grid">
+    <div class="invoice-party">
+      <h3>Client</h3>
+      <strong>{{ quote.client_name }}</strong>
+      {% if quote.client_company %}<span>{{ quote.client_company }}</span>{% endif %}
+      {% if quote.client_email %}<span>{{ icon('mail', 14) }} {{ quote.client_email }}</span>{% endif %}
+      {% if quote.client_phone %}<span>{{ icon('phone', 14) }} {{ quote.client_phone }}</span>{% endif %}
+      {% if quote.client_address %}<span>{{ icon('building', 14) }} {{ quote.client_address }}{% if quote.client_city %}, {{ quote.client_city }}{% endif %}</span>{% endif %}
+      {% if quote.client_ninea %}<span>NINEA : {{ quote.client_ninea }}</span>{% endif %}
+      <a class="link small" href="{{ url_for('clients.detail', client_id=quote.client_id) }}">Voir la fiche client</a>
+    </div>
+
+    <dl class="invoice-facts">
+      <div><dt>Date du devis</dt><dd>{{ quote.issue_date|datefr }}</dd></div>
+      <div><dt>Validité</dt><dd>{{ quote.valid_until|datefr if quote.valid_until else '—' }}</dd></div>
+      <div><dt>Devise</dt><dd>{{ quote.currency_code }}{% if quote.currency_code != g.company.base_currency %} · 1 {{ quote.currency_code }} = {{ quote.exchange_rate }} {{ g.company.base_currency }}{% endif %}</dd></div>
+      <div><dt>Créé par</dt><dd>{{ quote.creator_name or '—' }}</dd></div>
+      {% if quote.accepted_at %}<div><dt>Accepté le</dt><dd>{{ quote.accepted_at|datetimefr }}</dd></div>{% endif %}
+      {% if quote.refused_at %}<div><dt>Refusé le</dt><dd>{{ quote.refused_at|datetimefr }}</dd></div>{% endif %}
+      {% if quote.converted_at %}<div><dt>Converti le</dt><dd>{{ quote.converted_at|datetimefr }}</dd></div>{% endif %}
+      {% if linked_invoice %}<div><dt>Facture liée</dt><dd><a class="link" href="{{ url_for('invoices.detail', invoice_id=linked_invoice.id) }}">{{ linked_invoice.number }}</a></dd></div>{% endif %}
+    </dl>
+  </div>
+
+  {% if quote.notes %}
+  <div class="note-box">
+    <h3>Notes</h3>
+    <p>{{ quote.notes }}</p>
+  </div>
+  {% endif %}
+</section>
+
+<div class="detail-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Lignes du devis</h2>
+        <p class="card-sub">{{ items|length }} ligne{{ 's' if items|length != 1 }}</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Désignation</th>
+            <th class="num">Qté</th>
+            <th class="num">Prix unitaire</th>
+            <th class="num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td>{{ item.description }}</td>
+            <td class="num">{{ item.quantity }}</td>
+            <td class="num nowrap">{{ item.unit_price|money(quote.currency_code) }}</td>
+            <td class="num nowrap strong">{{ item.line_total|money(quote.currency_code) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="stack">
+    <section class="card summary-card">
+      <h2>Montants</h2>
+      <dl class="summary-list">
+        <div><dt>Sous-total</dt><dd>{{ quote.subtotal|money(quote.currency_code) }}</dd></div>
+        {% if quote.discount %}<div><dt>Remise</dt><dd>- {{ quote.discount|money(quote.currency_code) }}</dd></div>{% endif %}
+        <div><dt>TVA ({{ quote.tax_rate }} %)</dt><dd>{{ quote.tax_amount|money(quote.currency_code) }}</dd></div>
+        <div class="summary-total"><dt>Total TTC</dt><dd>{{ quote.total|money(quote.currency_code) }}</dd></div>
+      </dl>
+      <p class="hint">Un devis n'est ni un encaissement ni une facture : aucun paiement n'est enregistré à ce stade.</p>
+    </section>
+  </div>
+</div>
+{% endblock %}

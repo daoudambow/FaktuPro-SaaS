@@ -11,16 +11,18 @@ import secrets
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from invite_helper import add_member  # noqa: E402
-from faktupro import create_app  # noqa: E402
+from faktupro import create_app, quotes  # noqa: E402
 from faktupro.utils import amount_to_words_fr  # noqa: E402
 
 
@@ -1055,6 +1057,833 @@ class AdminTests(FaktuProTestCase):
         self.assertIn("Client Journal", html)
         self.assertIn("creation", html)
         self.assertIn("connexion", html)
+
+
+class QuotesTests(FaktuProTestCase):
+    """Devis et conversion en facture brouillon."""
+
+    def setUp(self):
+        super().setUp()
+        self.setup_admin()
+        self.client_id = self.create_client("Client Devis")
+        self.product_id = self.create_product("Produit Devis", price="1000", stock="10")
+
+    def _quote_payload(
+        self,
+        *,
+        client_id=None,
+        lines,
+        issue_date=None,
+        valid_until="",
+        notes="",
+        discount="0",
+        tax_rate="0",
+        currency_code="XOF",
+    ):
+        return {
+            "client_id": str(self.client_id if client_id is None else client_id),
+            "issue_date": self.today_iso if issue_date is None else issue_date,
+            "valid_until": valid_until,
+            "notes": notes,
+            "discount": discount,
+            "tax_rate": tax_rate,
+            "currency_code": currency_code,
+            "product_id": [str(line.get("product_id") or "") for line in lines],
+            "description": [line.get("description", "") for line in lines],
+            "quantity": [str(line.get("quantity", "1")) for line in lines],
+            "unit_price": [str(line.get("unit_price", "0")) for line in lines],
+        }
+
+    def create_quote(self, lines, *, client_id=None, follow=True, **kwargs):
+        return self.post(
+            "/devis/nouveau",
+            self._quote_payload(client_id=client_id, lines=lines, **kwargs),
+            follow_redirects=follow,
+        )
+
+    def edit_quote(self, quote_id, lines, *, client_id=None, follow=True, **kwargs):
+        return self.post(
+            f"/devis/{quote_id}/modifier",
+            self._quote_payload(client_id=client_id, lines=lines, **kwargs),
+            follow_redirects=follow,
+        )
+
+    def last_quote(self):
+        row = self.query_one("SELECT * FROM quotes ORDER BY id DESC LIMIT 1")
+        self.assertIsNotNone(row)
+        return row
+
+    def accept_quote(self, quote_id):
+        return self.post(f"/devis/{quote_id}/accepter")
+
+    def convert_quote(self, quote_id, follow=True):
+        return self.post(f"/devis/{quote_id}/convertir", follow_redirects=follow)
+
+    def quote_count(self):
+        return self.query_one("SELECT COUNT(*) AS n FROM quotes")["n"]
+
+    def new_logged_in_client(self):
+        client = self.app.test_client()
+        client.get("/login")
+        with client.session_transaction() as sess:
+            sess["_csrf"] = "jeton"
+        client.post(
+            "/login",
+            data={"email": "admin@faktupro.test", "password": "AdminPass123", "csrf_token": "jeton"},
+        )
+        with client.session_transaction() as sess:
+            sess["_csrf"] = "jeton"
+        return client
+
+    def test_creation_totaux_numerotation_et_lignes_figees(self):
+        emails_before = self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"]
+        valid_until = (self.today + timedelta(days=15)).isoformat()
+        resp = self.create_quote(
+            [
+                {"product_id": self.product_id, "description": "", "quantity": "2", "unit_price": "1000"},
+                {"description": "Libre", "quantity": "3", "unit_price": "500"},
+            ],
+            valid_until=valid_until,
+            discount="500",
+            tax_rate="10",
+            notes="Note visible",
+        )
+        self.assertEqual(resp.status_code, 200)
+        q = self.last_quote()
+        self.assertEqual(q["number"], f"DEV-{date.today().year}-0001")
+        self.assertEqual(q["status"], "draft")
+        self.assertIsNone(q["invoice_id"])
+        self.assertEqual(q["issue_date"], self.today_iso)
+        self.assertEqual(q["valid_until"], valid_until)
+        self.assertEqual(q["notes"], "Note visible")
+        self.assertEqual((q["subtotal"], q["discount"], q["tax_amount"], q["total"]), (3500, 500, 300, 3300))
+        self.assertEqual(float(q["tax_rate"]), 10.0)
+        self.assertEqual(q["currency_code"], "XOF")
+        self.assertEqual(q["created_by"], self.user_id())
+        self.assertEqual(
+            q["company_id"],
+            self.query_one("SELECT id FROM companies WHERE owner_user_id = ?", (self.user_id(),))["id"],
+        )
+        items = self.query_all("SELECT * FROM quote_items WHERE quote_id = ? ORDER BY position, id", (q["id"],))
+        self.assertEqual(len(items), 2)
+        self.assertEqual(
+            [(i["description"], i["quantity"], i["unit_price"], i["line_total"]) for i in items],
+            [("Produit Devis", 2, 1000, 2000), ("Libre", 3, 500, 1500)],
+        )
+        # Le libellé de ligne est figé même si le produit est renommé ensuite.
+        conn = self.db()
+        conn.execute("UPDATE products SET name = 'Produit Renommé' WHERE id = ?", (self.product_id,))
+        conn.commit()
+        conn.close()
+        self.assertIn("Produit Devis", self.get(f"/devis/{q['id']}").get_data(as_text=True))
+        self.assertNotIn("Produit Renommé", self.get(f"/devis/{q['id']}").get_data(as_text=True))
+
+        # Un second devis prend la séquence suivante ; aucun effet sur factures, stock ou paiements.
+        resp = self.create_quote([{"description": "Deuxième", "quantity": "1", "unit_price": "200"}])
+        self.assertEqual(resp.status_code, 200)
+        q2 = self.last_quote()
+        self.assertEqual(q2["number"], f"DEV-{date.today().year}-0002")
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 10)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 0)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM payments")["n"], 0)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"], emails_before)
+
+    def test_creation_refuse_quantites_dates_remise_et_lignes_invalides(self):
+        before = self.quote_count()
+        cases = [
+            ({"lines": [{"description": "X", "quantity": "1.5", "unit_price": "1000"}]}, "quantité invalide"),
+            ({"lines": [{"description": "X", "quantity": "0", "unit_price": "1000"}]}, "quantité invalide"),
+            ({"lines": [{"description": "X", "quantity": "-2", "unit_price": "1000"}]}, "quantité invalide"),
+            ({"lines": [{"description": "X", "quantity": "1", "unit_price": "1000"}], "issue_date": "2026-02-30"}, "Date du devis invalide"),
+            (
+                {
+                    "lines": [{"description": "X", "quantity": "1", "unit_price": "1000"}],
+                    "valid_until": (self.today - timedelta(days=1)).isoformat(),
+                },
+                "date de validité doit être postérieure",
+            ),
+            (
+                {"lines": [{"description": "X", "quantity": "1", "unit_price": "1000"}], "discount": "2000"},
+                "remise ne peut pas dépasser",
+            ),
+            ({"lines": []}, "Ajoutez au moins une ligne valide"),
+            (
+                {"lines": [{"product_id": 999999, "description": "", "quantity": "1", "unit_price": "1000"}]},
+                "produit introuvable",
+            ),
+        ]
+        for kwargs, expected in cases:
+            resp = self.create_quote(**kwargs)
+            self.assertEqual(resp.status_code, 200, expected)
+            self.assertIn(expected, resp.get_data(as_text=True), expected)
+            self.assertEqual(self.quote_count(), before, expected)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM quote_items")["n"], 0)
+
+    def test_modification_et_suppression_dun_brouillon(self):
+        self.create_quote([{"description": "Originale", "quantity": "1", "unit_price": "1000"}])
+        q = self.last_quote()
+        detail = self.get(f"/devis/{q['id']}")
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn("Originale", detail.get_data(as_text=True))
+        self.assertEqual(self.get(f"/devis/{q['id']}/modifier").status_code, 200)
+
+        resp = self.edit_quote(
+            q["id"],
+            [{"description": "Prestation modifiée", "quantity": "4", "unit_price": "1000"}],
+            notes="Mise à jour",
+            tax_rate="10",
+        )
+        self.assertEqual(resp.status_code, 200)
+        updated = self.last_quote()
+        self.assertEqual(updated["id"], q["id"])
+        self.assertEqual(updated["number"], q["number"])
+        self.assertEqual(updated["status"], "draft")
+        self.assertEqual(updated["notes"], "Mise à jour")
+        self.assertEqual(
+            (updated["subtotal"], updated["discount"], updated["tax_amount"], updated["total"]),
+            (4000, 0, 400, 4400),
+        )
+        items = self.query_all("SELECT * FROM quote_items WHERE quote_id = ?", (q["id"],))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(
+            (items[0]["description"], items[0]["quantity"], items[0]["unit_price"], items[0]["line_total"]),
+            ("Prestation modifiée", 4, 1000, 4000),
+        )
+        self.assertNotIn("Originale", self.get(f"/devis/{q['id']}").get_data(as_text=True))
+
+        resp = self.post(f"/devis/{q['id']}/supprimer")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsNone(self.query_one("SELECT id FROM quotes WHERE id = ?", (q["id"],)))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM quote_items WHERE quote_id = ?", (q["id"],))["n"], 0)
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 10)
+
+    def test_statuts_accepte_refuse_et_restrictions(self):
+        self.create_quote([{"description": "A", "quantity": "1", "unit_price": "1000"}])
+        q1 = self.last_quote()
+        self.accept_quote(q1["id"])
+        accepted = self.query_one("SELECT * FROM quotes WHERE id = ?", (q1["id"],))
+        self.assertEqual(accepted["status"], "accepted")
+        self.assertIsNotNone(accepted["accepted_at"])
+        self.assertIsNone(accepted["invoice_id"])
+
+        # Un devis accepté n'est plus modifiable ni supprimable.
+        edit_resp = self.get(f"/devis/{q1['id']}/modifier")
+        self.assertEqual(edit_resp.status_code, 302)
+        self.edit_quote(q1["id"], [{"description": "Tentative", "quantity": "9", "unit_price": "999"}])
+        self.assertEqual(
+            self.query_one("SELECT description FROM quote_items WHERE quote_id = ?", (q1["id"],))["description"],
+            "A",
+        )
+        self.post(f"/devis/{q1['id']}/supprimer")
+        self.assertIsNotNone(self.query_one("SELECT id FROM quotes WHERE id = ?", (q1["id"],)))
+
+        # Un devis accepté peut encore être refusé avant conversion.
+        self.post(f"/devis/{q1['id']}/refuser")
+        refused = self.query_one("SELECT * FROM quotes WHERE id = ?", (q1["id"],))
+        self.assertEqual(refused["status"], "refused")
+        self.assertIsNotNone(refused["refused_at"])
+        self.assertIsNone(refused["invoice_id"])
+        self.assertIn("refusé", self.get(f"/devis/{q1['id']}").get_data(as_text=True).lower())
+        self.accept_quote(q1["id"])
+        self.assertEqual(self.query_one("SELECT status FROM quotes WHERE id = ?", (q1["id"],))["status"], "refused")
+        self.assertNotIn("FAC-", self.get(f"/devis/{q1['id']}").get_data(as_text=True))
+
+        # Un brouillon refusé ne peut plus être modifié ni supprimé.
+        self.assertEqual(self.get(f"/devis/{q1['id']}/modifier").status_code, 302)
+        self.post(f"/devis/{q1['id']}/supprimer")
+        self.assertIsNotNone(self.query_one("SELECT id FROM quotes WHERE id = ?", (q1["id"],)))
+
+    def test_conversion_cree_une_facture_brouillon_sans_effet(self):
+        emails_before = self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"]
+        valid_until = (self.today + timedelta(days=30)).isoformat()
+        self.create_quote(
+            [
+                {"product_id": self.product_id, "description": "Produit Devis", "quantity": "3", "unit_price": "1000"},
+                {"description": "Installation", "quantity": "1", "unit_price": "500"},
+            ],
+            valid_until=valid_until,
+            discount="100",
+            tax_rate="10",
+            notes="Note conversion",
+        )
+        q = self.last_quote()
+        self.assertEqual((q["subtotal"], q["discount"], q["tax_amount"], q["total"]), (3500, 100, 340, 3740))
+        self.accept_quote(q["id"])
+
+        resp = self.convert_quote(q["id"], follow=False)
+        self.assertEqual(resp.status_code, 302)
+        inv = self.last_invoice()
+        self.assertTrue(resp.headers["Location"].endswith(f"/factures/{inv['id']}"))
+
+        converted = self.query_one("SELECT * FROM quotes WHERE id = ?", (q["id"],))
+        self.assertEqual(converted["status"], "converted")
+        self.assertEqual(converted["invoice_id"], inv["id"])
+        self.assertIsNotNone(converted["converted_at"])
+        self.assertEqual(inv["company_id"], q["company_id"])
+        self.assertEqual(inv["number"], f"FAC-{date.today().year}-0001")
+        self.assertEqual(inv["status"], "draft")
+        self.assertEqual(inv["client_id"], self.client_id)
+        self.assertEqual(inv["issue_date"], self.today_iso)
+        self.assertGreater(inv["due_date"], inv["issue_date"])
+        self.assertEqual(inv["notes"], "Note conversion")
+        self.assertEqual(
+            (inv["subtotal"], inv["discount"], inv["tax_amount"], inv["total"], inv["amount_paid"]),
+            (q["subtotal"], q["discount"], q["tax_amount"], q["total"], 0),
+        )
+        self.assertEqual(float(inv["tax_rate"]), float(q["tax_rate"]))
+        self.assertEqual(inv["currency_code"], q["currency_code"])
+        self.assertEqual(float(inv["exchange_rate"]), float(q["exchange_rate"]))
+        self.assertEqual(inv["created_by"], self.user_id())
+        self.assertIsNone(inv["sent_at"])
+        self.assertIsNone(inv["snapshot"])
+        quote_items = self.query_all("SELECT * FROM quote_items WHERE quote_id = ? ORDER BY position, id", (q["id"],))
+        invoice_items = self.query_all("SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position, id", (inv["id"],))
+        self.assertEqual(len(invoice_items), len(quote_items))
+        for qi, ii in zip(quote_items, invoice_items):
+            self.assertEqual(
+                (ii["description"], ii["quantity"], ii["unit_price"], ii["line_total"], ii["product_id"], ii["position"]),
+                (qi["description"], qi["quantity"], qi["unit_price"], qi["line_total"], qi["product_id"], qi["position"]),
+            )
+
+        # Avant validation de la facture : aucun effet stock, paiement, encaissement ou e-mail.
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 10)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM payments")["n"], 0)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM invoices WHERE status IN ('sent', 'partial', 'paid')")["n"], 0
+        )
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"], emails_before)
+        self.assertEqual(self.get(f"/factures/{inv['id']}").status_code, 200)
+        self.assertIn(inv["number"], self.get(f"/devis/{q['id']}").get_data(as_text=True))
+
+        # Après conversion, le devis est figé : ni modification, ni refus, ni suppression, ni reconversion.
+        self.edit_quote(q["id"], [{"description": "Interdit", "quantity": "1", "unit_price": "1"}])
+        self.assertEqual(
+            self.query_one("SELECT total, status, invoice_id FROM quotes WHERE id = ?", (q["id"],))["total"],
+            3740,
+        )
+        self.assertIn("déjà été converti", self.convert_quote(q["id"]).get_data(as_text=True))
+        self.post(f"/devis/{q['id']}/refuser")
+        self.post(f"/devis/{q['id']}/supprimer")
+        after = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q["id"],))
+        self.assertEqual((after["status"], after["invoice_id"]), ("converted", inv["id"]))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 1)
+
+    def test_validation_ulterieure_decompte_le_stock_une_seule_fois(self):
+        self.create_quote(
+            [{"product_id": self.product_id, "description": "Produit Devis", "quantity": "3", "unit_price": "1000"}]
+        )
+        q = self.last_quote()
+        self.accept_quote(q["id"])
+        self.convert_quote(q["id"])
+        inv = self.last_invoice()
+        self.assertEqual(inv["status"], "draft")
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 10)
+
+        resp = self.post(f"/factures/{inv['id']}/valider")
+        self.assertEqual(resp.status_code, 200)
+        validated = self.query_one("SELECT * FROM invoices WHERE id = ?", (inv["id"],))
+        self.assertEqual(validated["status"], "sent")
+        self.assertIsNotNone(validated["sent_at"])
+        self.assertIsNotNone(validated["snapshot"])
+        self.assertEqual(validated["amount_paid"], 0)
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 7)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM payments")["n"], 0)
+
+        # Reconversion ou revalidation : ni nouvelle facture, ni second décompte du stock.
+        self.convert_quote(q["id"])
+        self.post(f"/factures/{inv['id']}/valider")
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 1)
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 7)
+        quote_state = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q["id"],))
+        self.assertEqual((quote_state["status"], quote_state["invoice_id"]), ("converted", inv["id"]))
+
+    def test_conversion_refusee_si_devis_non_accepte_ou_sans_ligne_valide(self):
+        self.create_quote([{"description": "Brouillon", "quantity": "1", "unit_price": "1000"}])
+        q1 = self.last_quote()
+        resp = self.convert_quote(q1["id"])
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Seul un devis accepté", resp.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT status FROM quotes WHERE id = ?", (q1["id"],))["status"], "draft")
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 0)
+
+        self.create_quote([{"description": "Refusé", "quantity": "1", "unit_price": "1000"}])
+        q2 = self.last_quote()
+        self.accept_quote(q2["id"])
+        self.post(f"/devis/{q2['id']}/refuser")
+        resp = self.convert_quote(q2["id"])
+        self.assertIn("Seul un devis accepté", resp.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 0)
+
+        self.create_quote([{"description": "Sans ligne", "quantity": "1", "unit_price": "1000"}])
+        q3 = self.last_quote()
+        conn = self.db()
+        conn.execute("DELETE FROM quote_items WHERE quote_id = ?", (q3["id"],))
+        conn.commit()
+        conn.close()
+        self.accept_quote(q3["id"])
+        resp = self.convert_quote(q3["id"])
+        self.assertIn("aucune ligne valide", resp.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 0)
+        state = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q3["id"],))
+        self.assertEqual((state["status"], state["invoice_id"]), ("accepted", None))
+
+    def test_double_conversion_sequentielle_une_seule_facture(self):
+        self.create_quote([{"description": "Prestation", "quantity": "1", "unit_price": "1500"}])
+        q = self.last_quote()
+        self.accept_quote(q["id"])
+        self.convert_quote(q["id"])
+        inv = self.last_invoice()
+        self.assertEqual(inv["status"], "draft")
+
+        resp = self.convert_quote(q["id"])
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("déjà été converti", resp.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 1)
+        state = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q["id"],))
+        self.assertEqual((state["status"], state["invoice_id"]), ("converted", inv["id"]))
+
+    def test_double_conversion_simultanee_une_seule_facture(self):
+        self.create_quote(
+            [{"product_id": self.product_id, "description": "Produit Devis", "quantity": "2", "unit_price": "1000"}]
+        )
+        q = self.last_quote()
+        self.accept_quote(q["id"])
+
+        barrier = threading.Barrier(2, timeout=10)
+        original = quotes.create_draft_invoice
+
+        def synchronized_create(*args, **kwargs):
+            barrier.wait()
+            return original(*args, **kwargs)
+
+        clients = [self.new_logged_in_client(), self.new_logged_in_client()]
+        responses = []
+        errors = []
+
+        def run(client):
+            try:
+                responses.append(
+                    client.post(f"/devis/{q['id']}/convertir", data={"csrf_token": "jeton"})
+                )
+            except Exception as exc:  # pragma: no cover - diagnostic en cas d'échec
+                errors.append(exc)
+
+        with mock.patch.object(quotes, "create_draft_invoice", synchronized_create):
+            threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+        self.assertEqual(errors, [])
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertTrue(all(resp.status_code == 302 for resp in responses), [r.status_code for r in responses])
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], 1)
+        inv = self.last_invoice()
+        state = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q["id"],))
+        self.assertEqual(state["status"], "converted")
+        self.assertEqual(state["invoice_id"], inv["id"])
+        self.assertEqual(inv["company_id"], q["company_id"])
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM invoice_items WHERE invoice_id = ?", (inv["id"],))["n"], 1
+        )
+        # La facture issue de la conversion reste un brouillon sans décompte de stock.
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 10)
+
+    def test_liste_recherche_et_filtrage_par_statut(self):
+        client_b = self.create_client("Client Beta")
+        self.create_quote([{"description": "Alpha", "quantity": "1", "unit_price": "1000"}])
+        q_a = self.last_quote()
+        self.create_quote(
+            [{"description": "Beta", "quantity": "1", "unit_price": "2000"}], client_id=client_b
+        )
+        q_b = self.last_quote()
+        self.accept_quote(q_b["id"])
+
+        all_html = self.get("/devis").get_data(as_text=True)
+        self.assertIn(q_a["number"], all_html)
+        self.assertIn(q_b["number"], all_html)
+        self.assertIn("Client Devis", all_html)
+        self.assertIn("Client Beta", all_html)
+
+        draft_html = self.get("/devis?status=draft").get_data(as_text=True)
+        self.assertIn(q_a["number"], draft_html)
+        self.assertNotIn(q_b["number"], draft_html)
+        accepted_html = self.get("/devis?status=accepted").get_data(as_text=True)
+        self.assertIn(q_b["number"], accepted_html)
+        self.assertNotIn(q_a["number"], accepted_html)
+        refused_html = self.get("/devis?status=refused").get_data(as_text=True)
+        self.assertIn("Aucun devis", refused_html)
+
+        search_html = self.get("/devis", query_string={"q": "Beta"}).get_data(as_text=True)
+        self.assertIn(q_b["number"], search_html)
+        self.assertNotIn(q_a["number"], search_html)
+        number_html = self.get("/devis", query_string={"q": q_a["number"]}).get_data(as_text=True)
+        self.assertIn(q_a["number"], number_html)
+        self.assertNotIn(q_b["number"], number_html)
+        none_html = self.get("/devis", query_string={"q": "introuvable-xyz"}).get_data(as_text=True)
+        self.assertIn("Aucun devis", none_html)
+
+    def test_isolation_multi_entreprises_des_devis(self):
+        self.create_quote(
+            [{"product_id": self.product_id, "description": "Produit Devis", "quantity": "2", "unit_price": "1000"}]
+        )
+        q_a = self.last_quote()
+        company_a = q_a["company_id"]
+
+        resp = self.post(
+            "/entreprises/nouvelle",
+            {"name": "Beta Devis", "legal_form": "SARL", "country": "Sénégal", "base_currency": "XOF"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        company_b = self.query_one("SELECT id FROM companies WHERE name = 'Beta Devis' ORDER BY id DESC")["id"]
+        self.assertNotEqual(company_a, company_b)
+
+        list_html = self.get("/devis").get_data(as_text=True)
+        self.assertNotIn(f"/devis/{q_a['id']}", list_html)
+        self.assertNotIn("Client Devis", list_html)
+        for path in (f"/devis/{q_a['id']}", f"/devis/{q_a['id']}/modifier", f"/devis/{q_a['id']}/impression"):
+            self.assertEqual(self.get(path).status_code, 404, path)
+        for path in (
+            f"/devis/{q_a['id']}/accepter",
+            f"/devis/{q_a['id']}/refuser",
+            f"/devis/{q_a['id']}/supprimer",
+            f"/devis/{q_a['id']}/convertir",
+        ):
+            self.assertEqual(self.post(path).status_code, 404, path)
+
+        # Dans l'entreprise B, le client ou le produit de A est refusé.
+        self.create_client("Client Beta")
+        resp = self.create_quote(
+            [{"description": "Tentative croisée", "quantity": "1", "unit_price": "1000"}],
+            client_id=self.client_id,
+        )
+        self.assertIn("Client introuvable", resp.get_data(as_text=True))
+        self.assertEqual(self.quote_count(), 1)
+        resp = self.create_quote(
+            [{"product_id": self.product_id, "description": "Tentative produit", "quantity": "1", "unit_price": "1000"}]
+        )
+        self.assertIn("produit introuvable", resp.get_data(as_text=True))
+        self.assertEqual(self.quote_count(), 1)
+
+        # Numérotation distincte par entreprise et devis B valide.
+        client_b = self.query_one("SELECT id FROM clients WHERE company_id = ? AND name = 'Client Beta'", (company_b,))["id"]
+        resp = self.create_quote(
+            [{"description": "Devis Beta", "quantity": "1", "unit_price": "3000"}], client_id=client_b
+        )
+        self.assertEqual(resp.status_code, 200)
+        q_b = self.last_quote()
+        self.assertEqual(q_b["company_id"], company_b)
+        self.assertEqual(q_b["number"], f"DEV-{date.today().year}-0001")
+        self.assertNotEqual(q_b["id"], q_a["id"])
+
+        # Retour dans A : le devis A est intact, le devis B inaccessible.
+        self.post(f"/entreprises/{company_a}/selectionner")
+        self.assertEqual(self.get(f"/devis/{q_a['id']}").status_code, 200)
+        self.assertEqual(self.get(f"/devis/{q_b['id']}").status_code, 404)
+        self.assertIn(f"/devis/{q_a['id']}", self.get("/devis").get_data(as_text=True))
+        self.assertNotIn(f"/devis/{q_b['id']}", self.get("/devis").get_data(as_text=True))
+        self.assertNotIn("Client Beta", self.get("/devis").get_data(as_text=True))
+
+    def test_acces_anonyme_bloque_et_agent_dans_son_perimetre(self):
+        self.create_quote([{"description": "Devis A", "quantity": "1", "unit_price": "1000"}])
+        q_a = self.last_quote()
+
+        resp = self.post(
+            "/entreprises/nouvelle",
+            {"name": "Gamma Devis", "legal_form": "SARL", "country": "Sénégal", "base_currency": "XOF"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        company_b = self.query_one("SELECT id FROM companies WHERE name = 'Gamma Devis' ORDER BY id DESC")["id"]
+        client_b = self.create_client("Client Gamma")
+        self.create_quote([{"description": "Devis B", "quantity": "1", "unit_price": "2000"}], client_id=client_b)
+        q_b = self.last_quote()
+        self.post(f"/entreprises/{q_a['company_id']}/selectionner")
+
+        # Anonyme bloqué sur toutes les routes de devis.
+        guest = self.app.test_client()
+        for path in ("/devis", f"/devis/{q_a['id']}", f"/devis/{q_a['id']}/impression", "/devis/nouveau"):
+            resp = guest.get(path)
+            self.assertEqual(resp.status_code, 302, path)
+            self.assertIn("/login", resp.headers["Location"])
+        guest.get("/login")
+        with guest.session_transaction() as sess:
+            sess["_csrf"] = "jeton"
+        resp = guest.post(f"/devis/{q_a['id']}/accepter", data={"csrf_token": "jeton"})
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login", resp.headers["Location"])
+        resp = guest.post("/devis/nouveau", data={"csrf_token": "jeton", "client_id": "1", "description": "X", "quantity": "1", "unit_price": "1"})
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login", resp.headers["Location"])
+        self.assertIsNone(self.query_one("SELECT accepted_at FROM quotes WHERE id = ?", (q_a["id"],))["accepted_at"])
+        self.assertEqual(self.quote_count(), 2)
+
+        # Agent membre de l'entreprise A : gère les devis de A mais pas ceux de Gamma.
+        self.add_member("agent-devis@faktupro.test", "AgentPass123", "Agent Devis")
+        agent_id = self.query_one("SELECT id FROM users WHERE email = ?", ("agent-devis@faktupro.test",))["id"]
+        self.logout()
+        self.login("agent-devis@faktupro.test", "AgentPass123")
+        list_html = self.get("/devis").get_data(as_text=True)
+        self.assertIn(f"/devis/{q_a['id']}", list_html)
+        self.assertNotIn(f"/devis/{q_b['id']}", list_html)
+        self.assertNotIn("Client Gamma", list_html)
+        self.assertNotIn("Devis B", list_html)
+        self.assertEqual(self.get(f"/devis/{q_a['id']}").status_code, 200)
+        self.assertEqual(self.get(f"/devis/{q_b['id']}").status_code, 404)
+        self.assertEqual(self.get(f"/devis/{q_b['id']}/impression").status_code, 404)
+        self.assertEqual(self.convert_quote(q_b["id"], follow=False).status_code, 404)
+
+        resp = self.edit_quote(
+            q_a["id"],
+            [{"description": "Devis A modifié", "quantity": "2", "unit_price": "1000"}],
+            tax_rate="0",
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        # L'agent crée son propre devis, l'accepte et le convertit en facture.
+        self.create_quote([{"description": "Devis Agent", "quantity": "1", "unit_price": "1500"}])
+        q_agent = self.last_quote()
+        self.assertEqual(q_agent["created_by"], agent_id)
+        self.assertEqual(q_agent["company_id"], q_a["company_id"])
+        self.accept_quote(q_agent["id"])
+        resp = self.convert_quote(q_agent["id"], follow=False)
+        self.assertEqual(resp.status_code, 302)
+        inv = self.last_invoice()
+        self.assertEqual(self.query_one("SELECT created_by FROM quotes WHERE id = ?", (q_agent["id"],))["created_by"], agent_id)
+        self.assertEqual(self.query_one("SELECT created_by FROM invoices WHERE id = ?", (inv["id"],))["created_by"], agent_id)
+        self.assertEqual(self.get(f"/factures/{inv['id']}").status_code, 200)
+        state = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q_agent["id"],))
+        self.assertEqual((state["status"], state["invoice_id"]), ("converted", inv["id"]))
+
+    def test_plafond_de_credit_agent_controle_a_la_validation(self):
+        self.post(f"/clients/{self.client_id}/credit", {"credit_limit": "5000"})
+        self.create_invoice(
+            self.client_id, [{"description": "Acompte", "quantity": "1", "unit_price": "2000"}], tax_rate="0"
+        )
+        first = self.last_invoice()
+        self.post(f"/factures/{first['id']}/valider")
+        self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (first["id"],))["status"], "sent")
+
+        self.create_quote(
+            [{"product_id": self.product_id, "description": "Produit Devis", "quantity": "4", "unit_price": "1000"}]
+        )
+        q = self.last_quote()
+        self.accept_quote(q["id"])
+        self.convert_quote(q["id"])
+        inv = self.last_invoice()
+        self.assertNotEqual(inv["id"], first["id"])
+        self.assertEqual((inv["status"], inv["total"]), ("draft", 4000))
+
+        self.add_member("agent-plafond@faktupro.test", "AgentPass123", "Agent Plafond")
+        self.logout()
+        self.login("agent-plafond@faktupro.test", "AgentPass123")
+        resp = self.post(f"/factures/{inv['id']}/valider")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Plafond de crédit dépassé", resp.get_data(as_text=True))
+        self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (inv["id"],))["status"], "draft")
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 10)
+
+        self.logout()
+        self.login()
+        resp = self.post(f"/factures/{inv['id']}/valider")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (inv["id"],))["status"], "sent")
+        self.assertEqual(self.query_one("SELECT stock FROM products WHERE id = ?", (self.product_id,))["stock"], 6)
+        state = self.query_one("SELECT status, invoice_id FROM quotes WHERE id = ?", (q["id"],))
+        self.assertEqual((state["status"], state["invoice_id"]), ("converted", inv["id"]))
+
+    def test_impression_devis_sans_paiement_ni_email(self):
+        emails_before = self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"]
+        self.create_quote(
+            [{"description": "Prestation Devis", "quantity": "2", "unit_price": "1000"}],
+            notes="Conditions spéciales",
+            valid_until=(self.today + timedelta(days=10)).isoformat(),
+        )
+        q = self.last_quote()
+        self.accept_quote(q["id"])
+        print_html = self.get(f"/devis/{q['id']}/impression").get_data(as_text=True)
+        self.assertIn("<title>Devis", print_html)
+        self.assertIn("DEVIS", print_html)
+        self.assertNotIn("FACTURE", print_html.upper())
+        for forbidden in ("Reste à payer", "Déjà payé", "Paiements reçus"):
+            self.assertNotIn(forbidden, print_html)
+        self.assertNotIn("paiement", print_html.lower())
+        for expected in (q["number"], "Client Devis", "Prestation Devis", "2 000 FCFA", "Conditions spéciales", "Arrêté le présent devis"):
+            self.assertIn(expected, print_html)
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"], emails_before)
+        self.convert_quote(q["id"])
+        self.assertEqual(self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"], emails_before)
+
+    def test_migrations_devis_idempotentes_et_sans_perte_de_donnees(self):
+        from faktupro import db as db_module
+
+        self.create_quote(
+            [{"description": "Conservée", "quantity": "2", "unit_price": "1000"}], notes="Avant migration"
+        )
+        q = self.last_quote()
+        self.assertEqual(self.get(f"/devis/{q['id']}/modifier").status_code, 200)
+
+        db_module.init_db(self.db_path)
+        db_module.init_db(self.db_path)
+        second_app = create_app(
+            {
+                "TESTING": True,
+                "DATABASE": self.db_path,
+                "SECRET_KEY": "second-app-not-for-production",
+                "APP_ENV": "testing",
+                "IS_PRODUCTION": False,
+                "WTF_CSRF_ENABLED": True,
+            }
+        )
+        self.assertIsNotNone(second_app)
+
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            tables = {
+                r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+            }
+            self.assertTrue({"quotes", "quote_items"} <= tables)
+            indexes = {
+                r["name"]: r["sql"]
+                for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index'").fetchall()
+            }
+            for name in ("uq_invoices_id_company", "uq_quotes_company_invoice", "idx_quotes_company", "idx_quote_items_quote"):
+                self.assertIn(name, indexes)
+            self.assertIn("WHERE invoice_id IS NOT NULL", indexes["uq_quotes_company_invoice"])
+            rows = conn.execute("SELECT * FROM quotes").fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual((rows[0]["id"], rows[0]["number"], rows[0]["notes"]), (q["id"], q["number"], "Avant migration"))
+            items = conn.execute("SELECT * FROM quote_items WHERE quote_id = ?", (q["id"],)).fetchall()
+            self.assertEqual([(i["description"], i["quantity"], i["unit_price"]) for i in items], [("Conservée", 2, 1000)])
+        finally:
+            conn.close()
+
+    def test_contraintes_bdd_unicite_lien_et_protections_suppression(self):
+        self.create_quote(
+            [{"product_id": self.product_id, "description": "Produit Devis", "quantity": "1", "unit_price": "1000"}]
+        )
+        q = self.last_quote()
+        self.accept_quote(q["id"])
+        self.convert_quote(q["id"])
+        inv = self.last_invoice()
+
+        # Un client ne portant qu'un devis brouillon ne peut pas être supprimé.
+        client_quote_only = self.create_client("Client Devis Seul")
+        self.create_quote(
+            [{"description": "Brouillon lié", "quantity": "1", "unit_price": "500"}], client_id=client_quote_only
+        )
+        draft_quote = self.last_quote()
+        resp = self.post(f"/clients/{client_quote_only}/supprimer")
+        self.assertIn("Impossible de supprimer", resp.get_data(as_text=True))
+        self.assertIsNotNone(self.query_one("SELECT id FROM clients WHERE id = ?", (client_quote_only,)))
+
+        # La facture liée à un devis converti ne peut pas être supprimée.
+        resp = self.post(f"/factures/{inv['id']}/supprimer")
+        self.assertIn("Impossible de supprimer", resp.get_data(as_text=True))
+        self.assertIsNotNone(self.query_one("SELECT id FROM invoices WHERE id = ?", (inv["id"],)))
+        resp = self.post(f"/clients/{self.client_id}/supprimer")
+        self.assertIn("Impossible de supprimer", resp.get_data(as_text=True))
+        self.assertIsNotNone(self.query_one("SELECT id FROM clients WHERE id = ?", (self.client_id,)))
+
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("DELETE FROM invoices WHERE id = ?", (inv["id"],))
+            conn.rollback()
+
+            # Statut converti exige un lien, et un lien est interdit hors statut converti.
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE quotes SET invoice_id = NULL WHERE id = ?", (q["id"],))
+            conn.rollback()
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "UPDATE quotes SET invoice_id = ? WHERE id = ?",
+                    (inv["id"], draft_quote["id"]),
+                )
+            conn.rollback()
+
+            # Unicité : deux devis d'une même entreprise ne peuvent pas pointer vers la même facture.
+            self.create_quote([{"description": "Second devis", "quantity": "1", "unit_price": "1000"}])
+            q2 = self.last_quote()
+            self.accept_quote(q2["id"])
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "UPDATE quotes SET status = 'converted', invoice_id = ?, converted_at = datetime('now') WHERE id = ?",
+                    (inv["id"], q2["id"]),
+                )
+            conn.rollback()
+            q2_state = conn.execute("SELECT status, invoice_id FROM quotes WHERE id = ?", (q2["id"],)).fetchone()
+            self.assertEqual((q2_state["status"], q2_state["invoice_id"]), ("accepted", None))
+
+            # Lien croisé interdit par la clé étrangère composite (invoice_id, company_id).
+            cur = conn.execute(
+                "INSERT INTO companies (name, slug, base_currency) VALUES ('DB Cross', 'db-cross', 'XOF')"
+            )
+            company_b = cur.lastrowid
+            cur = conn.execute(
+                "INSERT INTO clients (company_id, name) VALUES (?, 'Client DB B')", (company_b,)
+            )
+            client_b = cur.lastrowid
+            cur = conn.execute(
+                """
+                INSERT INTO invoices (company_id, number, client_id, status, issue_date, due_date,
+                                      subtotal, discount, tax_rate, tax_amount, total, amount_paid,
+                                      currency_code, exchange_rate)
+                VALUES (?, 'FAC-DB-B', ?, 'draft', ?, ?, 0, 0, 0, 0, 0, 0, 'XOF', 1)
+                """,
+                (company_b, client_b, self.today_iso, self.due_iso),
+            )
+            invoice_b = cur.lastrowid
+            conn.commit()
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    """
+                    INSERT INTO quotes (company_id, number, client_id, status, issue_date,
+                                        subtotal, discount, tax_rate, tax_amount, total,
+                                        currency_code, exchange_rate, invoice_id)
+                    VALUES (?, 'DEV-CROSS', ?, 'converted', ?, 0, 0, 0, 0, 0, 'XOF', 1, ?)
+                    """,
+                    (q["company_id"], self.client_id, self.today_iso, invoice_b),
+                )
+            conn.rollback()
+        finally:
+            conn.close()
+
+    def test_devise_multidevise_et_conversion_coherente(self):
+        resp = self.post("/admin/devises", {"currency_code": "EUR", "rate_to_base": "655.957"})
+        self.assertEqual(resp.status_code, 200)
+        resp = self.create_quote(
+            [{"description": "Conseil", "quantity": "1", "unit_price": "10.00"}], currency_code="USD"
+        )
+        self.assertIn("pas activée pour votre entreprise", resp.get_data(as_text=True))
+        self.assertEqual(self.quote_count(), 0)
+
+        resp = self.create_quote(
+            [{"description": "Conseil", "quantity": "1", "unit_price": "10.00"}],
+            currency_code="EUR",
+            tax_rate="0",
+            discount="0",
+        )
+        self.assertEqual(resp.status_code, 200)
+        q = self.last_quote()
+        self.assertEqual(q["currency_code"], "EUR")
+        self.assertEqual((q["subtotal"], q["total"]), (1000, 1000))
+        self.assertAlmostEqual(float(q["exchange_rate"]), 655.957, places=3)
+        self.assertIn("10,00 €", self.get(f"/devis/{q['id']}").get_data(as_text=True))
+        self.accept_quote(q["id"])
+        self.convert_quote(q["id"])
+        inv = self.last_invoice()
+        self.assertEqual(inv["currency_code"], "EUR")
+        self.assertEqual((inv["status"], inv["total"], inv["amount_paid"]), ("draft", 1000, 0))
+        self.assertAlmostEqual(float(inv["exchange_rate"]), 655.957, places=3)
+        item = self.query_one("SELECT unit_price, line_total FROM invoice_items WHERE invoice_id = ?", (inv["id"],))
+        self.assertEqual((item["unit_price"], item["line_total"]), (1000, 1000))
+
+        self.post(f"/factures/{inv['id']}/valider")
+        self.assertEqual(self.query_one("SELECT status FROM invoices WHERE id = ?", (inv["id"],))["status"], "sent")
+        self.assertIn("6 560 FCFA", self.get("/dashboard").get_data(as_text=True))
 
 
 class UtilityTests(unittest.TestCase):

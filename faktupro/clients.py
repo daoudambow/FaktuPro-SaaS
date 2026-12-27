@@ -181,8 +181,11 @@ def delete(client_id: int):
     count = db.execute(
         "SELECT COUNT(*) FROM invoices WHERE company_id = ? AND client_id = ?", (cid, client_id)
     ).fetchone()[0]
-    if count:
-        flash("Impossible de supprimer ce client : des factures lui sont associées.", "error")
+    quote_count = db.execute(
+        "SELECT COUNT(*) FROM quotes WHERE company_id = ? AND client_id = ?", (cid, client_id)
+    ).fetchone()[0]
+    if count or quote_count:
+        flash("Impossible de supprimer ce client : des factures ou des devis lui sont associés.", "error")
         return redirect(url_for("clients.detail", client_id=client_id))
     db.execute("DELETE FROM clients WHERE id = ? AND company_id = ?", (client_id, cid))
     log_activity(db, "suppression", "client", client_id, f"Client {client['name']}")

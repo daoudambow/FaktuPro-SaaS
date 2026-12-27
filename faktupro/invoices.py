@@ -126,6 +126,80 @@ def _currency_rate(db, cid: int, code: str, base_code: str) -> float | None:
     return float(row["rate_to_base"]) if row else None
 
 
+def compute_totals(items: list[dict], discount: int, tax_rate: float) -> dict:
+    return _compute_totals(items, discount, tax_rate)
+
+
+def company_currencies(db, cid: int, base_code: str) -> list[dict]:
+    return _company_currencies(db, cid, base_code)
+
+
+def currency_rate(db, cid: int, code: str, base_code: str) -> float | None:
+    return _currency_rate(db, cid, code, base_code)
+
+
+def next_invoice_number(db, cid: int, prefix: str, year: str) -> str:
+    return _next_invoice_number(db, cid, prefix, year)
+
+
+def insert_invoice_items(db, cid: int, invoice_id: int, items: list[dict]) -> None:
+    """Insère les lignes d'une facture (sans valider la transaction)."""
+    for position, item in enumerate(items):
+        db.execute(
+            """
+            INSERT INTO invoice_items (company_id, invoice_id, product_id, description, quantity,
+                                       unit_price, line_total, position)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cid, invoice_id, item["product_id"], item["description"], item["quantity"],
+                item["unit_price_minor"], item["line_total"], position,
+            ),
+        )
+
+
+def create_draft_invoice(
+    db,
+    cid: int,
+    *,
+    client_id: int,
+    issue_date: str,
+    due_date: str,
+    notes: str,
+    items: list[dict],
+    subtotal: int,
+    discount: int,
+    tax_rate: float,
+    tax_amount: int,
+    total: int,
+    currency_code: str,
+    exchange_rate: float,
+    created_by: int | None,
+    settings: dict | None = None,
+    number: str | None = None,
+) -> tuple[int, str]:
+    """Crée une facture brouillon et ses lignes (transaction gérée par l'appelant)."""
+    if number is None:
+        prefix = (settings or {}).get("invoice_prefix", "FAC")
+        number = _next_invoice_number(db, cid, prefix, issue_date[:4])
+    cur = db.execute(
+        """
+        INSERT INTO invoices (company_id, number, client_id, status, issue_date, due_date, notes,
+                              subtotal, discount, tax_rate, tax_amount, total,
+                              amount_paid, currency_code, exchange_rate, created_by)
+        VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        """,
+        (
+            cid, number, client_id, issue_date, due_date, notes,
+            subtotal, discount, tax_rate, tax_amount, total,
+            currency_code, exchange_rate, created_by,
+        ),
+    )
+    invoice_id = cur.lastrowid
+    insert_invoice_items(db, cid, invoice_id, items)
+    return invoice_id, number
+
+
 def _invoice_form_defaults(db, settings, client_id: str = "") -> tuple[dict, list[dict]]:
     today = today_iso()
     try:
@@ -451,35 +525,25 @@ def create():
             if problem:
                 errors["quota"] = problem
         if not errors:
-            issue_year = data["_issue_date"][:4]
             with db:
-                number = _next_invoice_number(db, cid, settings.get("invoice_prefix", "FAC"), issue_year)
-                cur = db.execute(
-                    """
-                    INSERT INTO invoices (company_id, number, client_id, status, issue_date, due_date, notes,
-                                          subtotal, discount, tax_rate, tax_amount, total,
-                                          amount_paid, currency_code, exchange_rate, created_by)
-                    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
-                    """,
-                    (
-                        cid, number, data["_client_id"], data["_issue_date"], data["_due_date"], data["notes"],
-                        data["subtotal"], data["discount"], data["_tax_rate"], data["tax_amount"],
-                        data["total"], data["currency_code"], data["exchange_rate"], g.user["id"],
-                    ),
+                invoice_id, number = create_draft_invoice(
+                    db,
+                    cid,
+                    client_id=data["_client_id"],
+                    issue_date=data["_issue_date"],
+                    due_date=data["_due_date"],
+                    notes=data["notes"],
+                    items=items,
+                    subtotal=data["subtotal"],
+                    discount=data["discount"],
+                    tax_rate=data["_tax_rate"],
+                    tax_amount=data["tax_amount"],
+                    total=data["total"],
+                    currency_code=data["currency_code"],
+                    exchange_rate=data["exchange_rate"],
+                    created_by=g.user["id"],
+                    settings=settings,
                 )
-                invoice_id = cur.lastrowid
-                for position, item in enumerate(items):
-                    db.execute(
-                        """
-                        INSERT INTO invoice_items (company_id, invoice_id, product_id, description, quantity,
-                                                   unit_price, line_total, position)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            cid, invoice_id, item["product_id"], item["description"], item["quantity"],
-                            item["unit_price_minor"], item["line_total"], position,
-                        ),
-                    )
                 log_activity(db, "creation", "facture", invoice_id, f"Facture {number} créée (brouillon)")
             flash(f"Facture {number} créée en brouillon.", "success")
             return redirect(url_for("invoices.detail", invoice_id=invoice_id))
@@ -781,6 +845,15 @@ def delete(invoice_id: int):
         abort(404)
     if invoice["status"] != "draft":
         flash("Seuls les brouillons peuvent être supprimés. Annulez la facture pour les autres statuts.", "error")
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    linked_quote = db.execute(
+        "SELECT number FROM quotes WHERE company_id = ? AND invoice_id = ?", (cid, invoice_id)
+    ).fetchone()
+    if linked_quote:
+        flash(
+            f"Impossible de supprimer cette facture : elle est liée au devis {linked_quote['number']}.",
+            "error",
+        )
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     with db:
         removed = db.execute(

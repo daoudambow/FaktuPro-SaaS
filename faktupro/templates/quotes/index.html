@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Devis{% endblock %}
+{% block page_title %}Devis{% endblock %}
+{% block page_subtitle %}{{ total }} devis{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('quotes.create') }}">{{ icon('plus', 17) }} Nouveau devis</a>
+{% endblock %}
+
+{% block content %}
+<div class="toolbar toolbar-wrap">
+  <div class="tabs" role="tablist" aria-label="Filtrer par statut">
+    {% set tabs = [('', 'Tous'), ('draft', 'Brouillons'), ('accepted', 'Acceptés'), ('refused', 'Refusés'), ('converted', 'Convertis')] %}
+    {% for key, label in tabs %}
+    <a class="tab {{ 'active' if status == key }}" href="{{ url_for('quotes.index', status=key or None, q=q or None) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form class="search-form" method="get" action="{{ url_for('quotes.index') }}" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Numéro, client, société…" aria-label="Rechercher un devis">
+    </span>
+    <button class="btn btn-secondary" type="submit">Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('quotes.index', status=status or None) }}">Réinitialiser</a>{% endif %}
+  </form>
+</div>
+
+<section class="card">
+  {% if quotes %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Numéro</th>
+          <th>Client</th>
+          <th>Date</th>
+          <th>Validité</th>
+          <th class="num">Total TTC</th>
+          <th>Statut</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for q in quotes %}
+        <tr>
+          <td><a class="link strong nowrap" href="{{ url_for('quotes.detail', quote_id=q.id) }}">{{ q.number }}</a></td>
+          <td>
+            {{ q.client_name }}
+            {% if q.client_company %}<div class="muted small">{{ q.client_company }}</div>{% endif %}
+          </td>
+          <td class="nowrap">{{ q.issue_date|datefr }}</td>
+          <td class="nowrap">
+            {% if q.valid_until %}
+            {{ q.valid_until|datefr }}
+            {% if q.status == 'draft' and q.valid_until < today_iso %}<div class="text-danger small strong">Expiré</div>{% endif %}
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="num nowrap"><strong>{{ q.total|money(q.currency_code) }}</strong></td>
+          <td>{{ m.status_badge(q.status) }}</td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('quotes.detail', quote_id=q.id) }}">{{ icon('eye', 15) }} Voir</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('quotes.print_view', quote_id=q.id) }}" target="_blank" rel="noopener" title="Imprimer le devis" aria-label="Imprimer le devis {{ q.number }}">{{ icon('print', 15) }}</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {{ m.pager(page, pages, url_for('quotes.index', page=page - 1, q=q or None, status=status or None), url_for('quotes.index', page=page + 1, q=q or None, status=status or None)) }}
+  </div>
+  {% endif %}
+  {% elif q or status %}
+  {{ m.empty_state("Aucun devis trouvé", "Aucun devis ne correspond à ces critères. Essayez un autre statut ou une autre recherche.") }}
+  {% else %}
+  {{ m.empty_state("Aucun devis pour le moment", "Créez votre premier devis : ajoutez des lignes, enregistrez le brouillon, puis faites-le accepter pour le convertir en facture.") }}
+  <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('quotes.create') }}">{{ icon('plus', 17) }} Créer un devis</a></div>
+  {% endif %}
+</section>
+{% endblock %}

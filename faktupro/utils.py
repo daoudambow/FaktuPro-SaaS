@@ -33,6 +33,14 @@ STATUS_LABELS = {
     "cancelled": "Annulée",
 }
 
+QUOTE_STATUS_LABELS = {
+    "draft": "Brouillon",
+    "accepted": "Accepté",
+    "refused": "Refusé",
+    "converted": "Converti",
+}
+STATUS_LABELS.update(QUOTE_STATUS_LABELS)
+
 ROLE_LABELS = {"admin": "Administrateur", "agent": "Agent"}
 
 DEFAULT_SETTINGS = {

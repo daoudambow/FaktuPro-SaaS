@@ -19,6 +19,7 @@ SCHEMA_POSTGRES_PATH = Path(__file__).with_name("schema_postgres.sql")
 PG_TABLES_WITH_ID = {
     "users", "companies", "memberships", "subscriptions", "billing_transactions",
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
+    "quotes", "quote_items",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
     "user_backup_codes",
 }
@@ -481,6 +482,16 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_company_idempotency "
             "ON payments(company_id, idempotency_key)"
         )
+    if _table_exists(conn, "invoices"):
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_id_company "
+            "ON invoices(id, company_id)"
+        )
+    if _table_exists(conn, "quotes"):
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_quotes_company_invoice "
+            "ON quotes(company_id, invoice_id) WHERE invoice_id IS NOT NULL"
+        )
 
 
 def _ensure_columns_postgres(conn: PgConnection) -> None:
@@ -518,6 +529,14 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_company_idempotency "
         "ON payments(company_id, idempotency_key)"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_id_company "
+        "ON invoices(id, company_id)"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_quotes_company_invoice "
+        "ON quotes(company_id, invoice_id) WHERE invoice_id IS NOT NULL"
     )
 
 

@@ -194,10 +194,54 @@ CREATE TABLE IF NOT EXISTS invoices (
     UNIQUE (company_id, number)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_id_company ON invoices(id, company_id);
+
 CREATE TABLE IF NOT EXISTS invoice_items (
     id BIGSERIAL PRIMARY KEY,
     company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     invoice_id BIGINT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
+    description TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_price BIGINT NOT NULL CHECK (unit_price >= 0),
+    line_total BIGINT NOT NULL CHECK (line_total >= 0),
+    position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS quotes (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    number TEXT NOT NULL,
+    client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'accepted', 'refused', 'converted')),
+    issue_date TEXT NOT NULL,
+    valid_until TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    subtotal BIGINT NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
+    discount BIGINT NOT NULL DEFAULT 0 CHECK (discount >= 0),
+    tax_rate DOUBLE PRECISION NOT NULL DEFAULT 18 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+    tax_amount BIGINT NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
+    total BIGINT NOT NULL DEFAULT 0 CHECK (total >= 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    exchange_rate DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    accepted_at TEXT,
+    refused_at TEXT,
+    converted_at TEXT,
+    invoice_id BIGINT,
+    UNIQUE (company_id, number),
+    CHECK (valid_until IS NULL OR valid_until >= issue_date),
+    CHECK ((status = 'converted' AND invoice_id IS NOT NULL) OR (status <> 'converted' AND invoice_id IS NULL)),
+    FOREIGN KEY (invoice_id, company_id) REFERENCES invoices(id, company_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS quote_items (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    quote_id BIGINT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
     product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
     description TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0),
@@ -318,6 +362,13 @@ CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
 CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(company_id, issue_date);
 CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_invoice_items_company ON invoice_items(company_id);
+CREATE INDEX IF NOT EXISTS idx_quotes_company ON quotes(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_quotes_client ON quotes(client_id);
+CREATE INDEX IF NOT EXISTS idx_quotes_issue_date ON quotes(company_id, issue_date);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_quotes_company_invoice ON quotes(company_id, invoice_id)
+    WHERE invoice_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_quote_items_quote ON quote_items(quote_id);
+CREATE INDEX IF NOT EXISTS idx_quote_items_company ON quote_items(company_id);
 CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_payments_company ON payments(company_id, paid_at);
 CREATE INDEX IF NOT EXISTS idx_activity_company ON activity_log(company_id, created_at);

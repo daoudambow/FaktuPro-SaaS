@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Modifier ' ~ quote.number if quote else 'Nouveau devis' }}{% endblock %}
+{% block page_title %}{{ 'Modifier le devis' if quote else 'Nouveau devis' }}{% endblock %}
+{% block page_subtitle %}{{ quote.number ~ ' — brouillon' if quote else 'Préparez votre devis en brouillon. Il n’affecte ni le stock, ni le chiffre d’affaires, ni les paiements.' }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('quotes.detail', quote_id=quote.id) if quote else url_for('quotes.index') }}">{{ icon('arrow-left', 17) }} Retour</a>
+{% endblock %}
+
+{% set step_val = '1' if cur_info.decimals == 0 else '0.' ~ ('0' * (cur_info.decimals - 1)) ~ '1' %}
+{% set input_mode = 'numeric' if cur_info.decimals == 0 else 'decimal' %}
+
+{% macro line_row(item, products, code, step_val, input_mode) %}
+<tr class="line-row">
+  <td class="col-product">
+    <select class="input select line-product" name="product_id" data-line-product aria-label="Produit ou service">
+      <option value="">— Ligne libre —</option>
+      {% for p in products %}
+      <option value="{{ p.id }}" data-price="{{ p.price|amount_input(code) }}" data-price-base="{{ p.price_base }}" data-name="{{ p.name }}" data-description="{{ p.description }}" data-unit="{{ p.unit }}" {{ 'selected' if item.product_id is not none and item.product_id != '' and item.product_id|string == p.id|string }}>{{ p.name }} — {{ p.price_display }} / {{ p.unit }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td class="col-desc">
+    <input class="input" type="text" name="description" value="{{ item.description }}" maxlength="240" placeholder="Désignation de la ligne" aria-label="Description" data-line-description>
+  </td>
+  <td class="col-qty">
+    <input class="input line-qty" type="number" name="quantity" value="{{ item.quantity }}" min="1" step="1" inputmode="numeric" aria-label="Quantité" data-line-qty>
+  </td>
+  <td class="col-price">
+    <input class="input line-price" type="number" name="unit_price" value="{{ item.unit_price }}" min="0" step="{{ step_val }}" inputmode="{{ input_mode }}" placeholder="0" aria-label="Prix unitaire" data-line-price>
+  </td>
+  <td class="col-total"><span class="line-total" data-line-total>{{ (item.line_total|default(0))|money(code) }}</span></td>
+  <td class="col-remove">
+    <button type="button" class="icon-btn danger" data-remove-line aria-label="Supprimer la ligne" title="Supprimer la ligne">{{ icon('trash', 16) }}</button>
+  </td>
+</tr>
+{% endmacro %}
+
+{% block content %}
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">Certaines informations sont incomplètes ou invalides. Corrigez les champs signalés ci-dessous.</p>
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('quotes.edit', quote_id=quote.id) if quote else url_for('quotes.create') }}" class="form-card" id="quote-form"
+      data-invoice-form
+      data-currency-code="{{ data.currency_code }}"
+      data-currency-decimals="{{ cur_info.decimals }}"
+      data-currency-symbol="{{ cur_info.symbol }}"
+      data-base-code="{{ base_code }}"
+      data-base-decimals="{{ base_decimals }}"
+      data-exchange-rate="{{ data._exchange_rate|default(data.exchange_rate|default(1)) }}"
+      novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations du devis</h2>
+        <p class="card-sub">Client, date, validité éventuelle, devise, TVA et remise.</p>
+      </div>
+    </div>
+
+    <div class="form-grid form-grid-3">
+      <div class="field field-span-2">
+        <label for="client_id">Client <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('client_id') }}" id="client_id" name="client_id" required>
+          <option value="">— Sélectionner un client —</option>
+          {% for c in clients %}
+          <option value="{{ c.id }}" {{ 'selected' if data.client_id|string == c.id|string }}>{{ c.name }}{% if c.company %} — {{ c.company }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('client_id') %}
+        <p class="field-error">{{ errors.get('client_id') }}</p>
+        {% elif not clients %}
+        <p class="hint">Aucun client disponible. <a class="link" href="{{ url_for('clients.create') }}">Créez d'abord un client</a>.</p>
+        {% endif %}
+      </div>
+
+      <div class="field">
+        <label for="issue_date">Date du devis <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('issue_date') }}" type="date" id="issue_date" name="issue_date" value="{{ data.issue_date }}" required>
+        {% if errors.get('issue_date') %}<p class="field-error">{{ errors.get('issue_date') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="valid_until">Valable jusqu'au (facultatif)</label>
+        <input class="input {{ 'input-error' if errors.get('valid_until') }}" type="date" id="valid_until" name="valid_until" value="{{ data.valid_until }}">
+        {% if errors.get('valid_until') %}<p class="field-error">{{ errors.get('valid_until') }}</p>{% else %}<p class="hint">Laissez vide si le devis n'a pas de date de validité.</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="currency_code">Devise du devis <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('currency_code') }}" id="currency_code" name="currency_code" data-currency-select>
+          {% for cur in currencies %}
+          <option value="{{ cur.code }}"
+                  data-rate="{{ cur.rate_to_base }}"
+                  data-decimals="{{ cur.decimals }}"
+                  data-symbol="{{ cur.symbol }}"
+                  data-name="{{ cur.name }}"
+                  {{ 'selected' if data.currency_code == cur.code }}
+                  {{ 'disabled' if cur.code != base_code and not multi_currency_allowed }}>
+            {{ cur.code }} — {{ cur.name }} ({{ cur.symbol }})
+          </option>
+          {% endfor %}
+        </select>
+        {% if errors.get('currency_code') %}
+        <p class="field-error">{{ errors.get('currency_code') }}</p>
+        {% elif not multi_currency_allowed %}
+        <p class="hint">Votre formule actuelle permet une seule devise ({{ base_code }}). <a class="link" href="{{ url_for('billing.index') }}">Passer à Professional</a> pour établir des devis en multidevises.</p>
+        {% else %}
+        <p class="hint" data-exchange-rate-note>
+          <span data-rate-text>
+          {%- if data.currency_code == base_code -%}
+          Devis dans la devise de base ({{ base_code }}).
+          {%- else -%}
+          1 {{ data.currency_code }} = {{ data._exchange_rate|default(data.exchange_rate|default(1)) }} {{ base_code }}.
+          {%- endif -%}
+          </span>
+          <a class="link" href="{{ url_for('admin.settings') }}#devises">Gérer les taux</a>
+        </p>
+        {% endif %}
+      </div>
+
+      <div class="field">
+        <label for="tax_rate">Taux de TVA (%)</label>
+        <input class="input {{ 'input-error' if errors.get('tax_rate') }}" type="number" id="tax_rate" name="tax_rate" value="{{ data.tax_rate }}" min="0" max="100" step="0.01" inputmode="decimal" data-tax-rate>
+        {% if errors.get('tax_rate') %}<p class="field-error">{{ errors.get('tax_rate') }}</p>{% else %}<p class="hint">0 pour un devis sans TVA.</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="discount">Remise (<span data-currency-symbol>{{ cur_info.symbol }}</span>)</label>
+        <input class="input {{ 'input-error' if errors.get('discount') }}" type="number" id="discount" name="discount" value="{{ data.discount }}" min="0" step="{{ step_val }}" inputmode="{{ input_mode }}" data-discount>
+        {% if errors.get('discount') %}<p class="field-error">{{ errors.get('discount') }}</p>{% else %}<p class="hint">Montant déduit du sous-total, avant TVA.</p>{% endif %}
+      </div>
+
+      <div class="field field-span-2">
+        <label for="notes">Notes (visibles sur le devis)</label>
+        <textarea class="input textarea" id="notes" name="notes" rows="2" maxlength="1000" placeholder="Conditions particulières, référence de commande…">{{ data.notes }}</textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Lignes du devis</h2>
+        <p class="card-sub">Sélectionnez un produit ou service pour préremplir la désignation et le prix, ou saisissez une ligne libre.</p>
+      </div>
+    </div>
+
+    {% if errors.get('items') %}
+    <div class="alert alert-error alert-inline" role="alert">
+      <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+      <p class="alert-text">{{ errors.get('items') }}</p>
+    </div>
+    {% endif %}
+
+    <div class="table-wrap lines-wrap">
+      <table class="table lines-table">
+        <thead>
+          <tr>
+            <th class="col-product">Produit / service</th>
+            <th class="col-desc">Description</th>
+            <th class="col-qty">Qté</th>
+            <th class="col-price">Prix unitaire (<span data-currency-symbol>{{ cur_info.symbol }}</span>)</th>
+            <th class="col-total">Total</th>
+            <th class="col-remove"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody data-lines-body>
+          {% for item in items %}
+          {{ line_row(item, products, data.currency_code, step_val, input_mode) }}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="lines-foot">
+      <button type="button" class="btn btn-secondary btn-sm" data-add-line>{{ icon('plus', 16) }} Ajouter une ligne</button>
+      <span class="hint">60 lignes maximum par devis.</span>
+    </div>
+
+    <template id="line-template">
+      {{ line_row({'product_id': '', 'description': '', 'quantity': '1', 'unit_price': '', 'line_total': 0}, products, data.currency_code, step_val, input_mode) }}
+    </template>
+  </section>
+
+  <div class="invoice-bottom">
+    <div class="invoice-tip">
+      <span class="tip-icon">{{ icon('info', 18) }}</span>
+      <p>Le devis est enregistré en <strong>brouillon</strong> dans la devise <strong data-currency-code-label>{{ data.currency_code }}</strong>. Il n'affecte ni le stock, ni le chiffre d'affaires, ni les paiements. Après acceptation, vous pourrez le convertir en facture brouillon.</p>
+    </div>
+
+    <section class="card summary-card">
+      <h2>Récapitulatif</h2>
+      <dl class="summary-list">
+        <div><dt>Sous-total</dt><dd data-summary="subtotal">{{ (data._subtotal|default(0))|money(data.currency_code) }}</dd></div>
+        <div><dt>Remise</dt><dd data-summary="discount">- {{ (data._discount_minor|default(0))|money(data.currency_code) }}</dd></div>
+        <div><dt>TVA (<span data-summary="rate">{{ data.tax_rate }}</span> %)</dt><dd data-summary="tax">{{ (data._tax_amount|default(0))|money(data.currency_code) }}</dd></div>
+        <div class="summary-total"><dt>Total TTC</dt><dd data-summary="total">{{ (data._total|default(0))|money(data.currency_code) }}</dd></div>
+      </dl>
+      <div class="summary-actions">
+        <a class="btn btn-ghost" href="{{ url_for('quotes.detail', quote_id=quote.id) if quote else url_for('quotes.index') }}">Annuler</a>
+        <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} {{ 'Enregistrer les modifications' if quote else 'Enregistrer le brouillon' }}</button>
+      </div>
+    </section>
+  </div>
+</form>
+{% endblock %}
