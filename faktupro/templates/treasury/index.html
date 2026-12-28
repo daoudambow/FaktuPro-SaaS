@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Trésorerie{% endblock %}
+{% block body_class %}treasury-print-body{% endblock %}
+{% block page_title %}Trésorerie{% endblock %}
+{% block page_subtitle %}Mouvements enregistrés et prévision des règlements — espace administrateur{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-secondary no-print" href="{{ url_for('treasury.export_csv') }}">{{ icon('download', 17) }} Exporter la prévision (CSV)</a>
+<button type="button" class="btn btn-primary no-print" data-print>{{ icon('print', 17) }} Imprimer</button>
+{% endblock %}
+
+{% block content %}
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">Vue administrateur de la trésorerie : mouvements réellement enregistrés sur une période et prévision des règlements à venir. Tous les montants sont exprimés dans la devise de base active ({{ currency_code }}).</p>
+</div>
+
+<section class="card no-print">
+  <div class="card-head">
+    <div>
+      <h2>Période d'analyse</h2>
+      <p class="card-sub">Période affichée : du {{ start_date|datefr }} au {{ end_date|datefr }}{% if range_clamped %} — limitée à 366 jours{% endif %}</p>
+    </div>
+  </div>
+  <form class="toolbar toolbar-wrap" method="get" action="{{ url_for('treasury.index') }}" role="search">
+    <label class="field-inline">
+      <span class="muted small">Du</span>
+      <input class="input" type="date" name="start_date" value="{{ start_date }}" aria-label="Date de début">
+    </label>
+    <label class="field-inline">
+      <span class="muted small">Au</span>
+      <input class="input" type="date" name="end_date" value="{{ end_date }}" aria-label="Date de fin">
+    </label>
+    <button class="btn btn-secondary" type="submit">{{ icon('search', 16) }} Afficher</button>
+    <div class="treasury-shortcuts">
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('treasury.index', start_date=shortcuts.this_month_start, end_date=shortcuts.today) }}">Ce mois (jusqu'à aujourd'hui)</a>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('treasury.index', start_date=shortcuts.previous_month_start, end_date=shortcuts.previous_month_end) }}">Le mois dernier (mois civil complet)</a>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('treasury.index', start_date=shortcuts.last30_start, end_date=shortcuts.last30_end) }}">Les 30 derniers jours (aujourd'hui inclus)</a>
+    </div>
+  </form>
+  {% if range_clamped %}
+  <p class="hint card-hint">La période demandée dépasse la durée maximale de 366 jours : elle a été limitée automatiquement à 366 jours.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Mouvements enregistrés sur une période</h2>
+      <p class="card-sub">Du {{ start_date|datefr }} au {{ end_date|datefr }} — montants dans la devise de base ({{ currency_code }})</p>
+    </div>
+  </div>
+
+  <div class="treasury-stats">
+    <article class="stat-card">
+      <div class="stat-body">
+        <p class="stat-label">Encaissements clients</p>
+        <p class="stat-value">{{ movements.receipts|fcfa }}</p>
+        <p class="stat-sub">Paiements reçus sur factures non annulées</p>
+      </div>
+    </article>
+    <article class="stat-card">
+      <div class="stat-body">
+        <p class="stat-label">Dépenses simples payées</p>
+        <p class="stat-value">{{ movements.expenses|fcfa }}</p>
+        <p class="stat-sub">Sorties d'argent déjà payées</p>
+      </div>
+    </article>
+    <article class="stat-card">
+      <div class="stat-body">
+        <p class="stat-label">Paiements fournisseurs</p>
+        <p class="stat-value">{{ movements.supplier_payments|fcfa }}</p>
+        <p class="stat-sub">Règlements enregistrés sur factures fournisseurs</p>
+      </div>
+    </article>
+    <article class="stat-card">
+      <div class="stat-body">
+        <p class="stat-label">Décaissements totaux</p>
+        <p class="stat-value">{{ movements.outflows|fcfa }}</p>
+        <p class="stat-sub">Dépenses simples + paiements fournisseurs</p>
+      </div>
+    </article>
+    <article class="stat-card">
+      <div class="stat-body">
+        <p class="stat-label">Solde net enregistré sur la période</p>
+        <p class="stat-value {{ 'treasury-negative' if movements.net < 0 }}">{{ movements.net|fcfa }}</p>
+        <p class="stat-sub">Encaissements clients − décaissements totaux</p>
+      </div>
+    </article>
+  </div>
+
+  <p class="hint card-hint">Explication : cette section recense uniquement les mouvements réellement enregistrés sur la période sélectionnée. Les encaissements clients correspondent aux paiements reçus (date de paiement) sur factures non annulées, les dépenses simples aux dépenses payées saisies dans Dépenses, et les paiements fournisseurs aux règlements enregistrés sur factures fournisseurs. Les brouillons et documents annulés sont exclus, et les montants sont convertis dans la devise de base ({{ currency_code }}).</p>
+  <p class="hint card-hint">Conseil : le solde net enregistré peut être négatif lorsque les décaissements de la période dépassent les encaissements. Il reflète les flux déjà encaissés ou payés et non les factures émises ou les échéances à venir.</p>
+</section>
+
+<div class="dash-grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Répartition par moyen de paiement</h2>
+        <p class="card-sub">Mouvements de la période, tous flux confondus</p>
+      </div>
+    </div>
+    {% if movements.methods %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Moyen de paiement</th>
+            <th class="num">Encaissements clients</th>
+            <th class="num">Dépenses simples</th>
+            <th class="num">Paiements fournisseurs</th>
+            <th class="num">Décaissements totaux</th>
+            <th class="num">Solde net</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in movements.methods %}
+          <tr>
+            <td><strong>{{ row.label }}</strong></td>
+            <td class="num nowrap">{{ row.receipts|fcfa }}</td>
+            <td class="num nowrap">{{ row.expenses|fcfa }}</td>
+            <td class="num nowrap">{{ row.supplier_payments|fcfa }}</td>
+            <td class="num nowrap">{{ row.outflows|fcfa }}</td>
+            <td class="num nowrap {{ 'treasury-negative' if row.net < 0 }}">{{ row.net|fcfa }}</td>
+          </tr>
+          {% endfor %}
+          <tr class="treasury-total-row">
+            <td>Total</td>
+            <td class="num nowrap">{{ movements.receipts|fcfa }}</td>
+            <td class="num nowrap">{{ movements.expenses|fcfa }}</td>
+            <td class="num nowrap">{{ movements.supplier_payments|fcfa }}</td>
+            <td class="num nowrap">{{ movements.outflows|fcfa }}</td>
+            <td class="num nowrap {{ 'treasury-negative' if movements.net < 0 }}">{{ movements.net|fcfa }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state empty-state-sm"><p class="muted">Aucun mouvement enregistré sur cette période.</p></div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Dépenses simples par catégorie</h2>
+        <p class="card-sub">Catégories françaises des dépenses de la période</p>
+      </div>
+    </div>
+    {% if movements.categories %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Catégorie</th>
+            <th class="num">Nombre</th>
+            <th class="num">Montant</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in movements.categories %}
+          <tr>
+            <td><strong>{{ row.label }}</strong></td>
+            <td class="num">{{ row.count }}</td>
+            <td class="num nowrap">{{ row.amount|fcfa }}</td>
+          </tr>
+          {% endfor %}
+          <tr class="treasury-total-row">
+            <td>Total</td>
+            <td class="num">{{ movements.categories_count }}</td>
+            <td class="num nowrap">{{ movements.expenses|fcfa }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state empty-state-sm"><p class="muted">Aucune dépense simple sur cette période.</p></div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Prévision des règlements à venir (à la date d'aujourd'hui)</h2>
+      <p class="card-sub">Situation au {{ today|datefr }} — indépendante du filtre de période ci-dessus</p>
+    </div>
+  </div>
+
+  <div class="alert alert-info" role="note">
+    <span class="alert-icon">{{ icon('info', 18) }}</span>
+    <p class="alert-text">Prévision indicative : elle reprend le reste à recevoir des factures clients envoyées ou partiellement payées (net des avoirs valides) et le reste à payer des factures fournisseurs à payer ou partiellement payées, classés par date d'échéance. Les dépenses simples sans échéance ainsi que les brouillons et documents annulés ne sont pas inclus. Cette prévision est fournie à titre indicatif : elle ne déclenche aucun paiement automatique, ne garantit pas les règlements futurs et ne remplace pas le contrôle de vos échéances.</p>
+  </div>
+
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Tranche</th>
+          <th class="num">À recevoir clients (A)</th>
+          <th class="num">À payer fournisseurs (B)</th>
+          <th class="num">Solde net attendu (A − B)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for key, label in buckets %}
+        <tr>
+          <td><strong>{{ label }}</strong></td>
+          <td class="num nowrap">{{ forecast.receivable[key]|fcfa }}</td>
+          <td class="num nowrap">{{ forecast.payable[key]|fcfa }}</td>
+          <td class="num nowrap {{ 'treasury-negative' if forecast.net[key] < 0 }}"><strong>{{ forecast.net[key]|fcfa }}</strong></td>
+        </tr>
+        {% endfor %}
+        <tr class="treasury-total-row">
+          <td>Total</td>
+          <td class="num nowrap">{{ forecast.total_receivable|fcfa }}</td>
+          <td class="num nowrap">{{ forecast.total_payable|fcfa }}</td>
+          <td class="num nowrap {{ 'treasury-negative' if forecast.total_net < 0 }}">{{ forecast.total_net|fcfa }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Prochains règlements à venir (J à J+30)</h2>
+      <p class="card-sub">Jusqu'à 10 échéances entre aujourd'hui et le {{ horizon|datefr }} inclus — clients et fournisseurs mélangés, triés par date d'échéance</p>
+    </div>
+  </div>
+  {% if upcoming %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Échéance</th>
+          <th>Numéro</th>
+          <th>Tiers</th>
+          <th class="num">Montant</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in upcoming %}
+        <tr>
+          <td class="nowrap">
+            {% if item.kind == 'client' %}
+            <span class="badge badge-sent">{{ item.type_label }}</span>
+            <span class="muted small">{{ item.direction_label }}</span>
+            {% else %}
+            <span class="badge badge-partial">{{ item.type_label }}</span>
+            <span class="muted small">{{ item.direction_label }}</span>
+            {% endif %}
+          </td>
+          <td class="nowrap">{{ item.due_date|datefr }}</td>
+          <td class="nowrap">
+            {% if item.kind == 'client' %}
+            <a class="link" href="{{ url_for('invoices.detail', invoice_id=item.id) }}">{{ item.number }}</a>
+            {% else %}
+            <a class="link" href="{{ url_for('supplier_invoices.detail', invoice_id=item.id) }}">{{ item.number }}</a>
+            {% endif %}
+          </td>
+          <td>
+            {% if item.kind == 'client' %}
+            <a class="link" href="{{ url_for('clients.detail', client_id=item.party_id) }}">{{ item.name }}</a>
+            {% else %}
+            <a class="link" href="{{ url_for('suppliers.detail', supplier_id=item.party_id) }}">{{ item.name }}</a>
+            {% endif %}
+          </td>
+          <td class="num nowrap strong">{{ item.amount|fcfa }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state empty-state-sm"><p class="muted">Aucun règlement client ou fournisseur attendu entre aujourd'hui et le {{ horizon|datefr }}.</p></div>
+  {% endif %}
+</section>
+{% endblock %}

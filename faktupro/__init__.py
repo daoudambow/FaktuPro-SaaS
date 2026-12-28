@@ -174,6 +174,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         supplier_invoices_bp,
         suppliers_bp,
     )
+    from .treasury import bp as treasury_bp
 
     from .reminders import bp as reminders_bp
 
@@ -198,6 +199,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(suppliers_bp)
     app.register_blueprint(supplier_invoices_bp)
     app.register_blueprint(reports_bp)
+    app.register_blueprint(treasury_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(billing_bp)
     app.register_blueprint(platform_bp)

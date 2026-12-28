@@ -2550,3 +2550,47 @@ input[type="file"].input { padding: 7px 10px; }
 }
 
 .badge-valid { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+
+/* --------------------------------------------------------------------------
+   Trésorerie : synthèse, prévision et impression
+   -------------------------------------------------------------------------- */
+.treasury-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.treasury-stats .stat-card { padding: 14px; }
+.treasury-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.treasury-negative { color: var(--danger) !important; }
+.treasury-total-row td {
+  font-weight: 750;
+  border-top: 1px solid var(--border-strong);
+  background: var(--surface-2);
+}
+@media (max-width: 1200px) {
+  .treasury-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .treasury-stats { grid-template-columns: 1fr; }
+}
+@media print {
+  body.treasury-print-body { background: #fff !important; }
+  body.treasury-print-body .app-shell { display: block; }
+  body.treasury-print-body .sidebar,
+  body.treasury-print-body .sidebar-backdrop,
+  body.treasury-print-body .app-footer,
+  body.treasury-print-body .topbar-burger,
+  body.treasury-print-body .topbar-actions { display: none !important; }
+  body.treasury-print-body .topbar {
+    position: static;
+    background: none;
+    backdrop-filter: none;
+    padding: 0 0 10px;
+    border-bottom: 1px solid var(--border-strong);
+  }
+  body.treasury-print-body .page { max-width: none; padding: 12px 0 0; gap: 12px; }
+  body.treasury-print-body .card { box-shadow: none; break-inside: avoid; }
+  body.treasury-print-body .table-wrap { overflow: visible; }
+  body.treasury-print-body .treasury-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
