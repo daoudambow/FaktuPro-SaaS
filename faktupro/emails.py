@@ -52,7 +52,7 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
         port = 587
     username = (os.environ.get("SMTP_USER") or "").strip()
     password = os.environ.get("SMTP_PASSWORD") or ""
-    sender = (os.environ.get("MAIL_FROM") or username or "no-reply@faktupro.africa").strip()
+    sender = (os.environ.get("MAIL_FROM") or username or "contact@watextelecom.com").strip()
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender
