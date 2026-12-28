@@ -1,0 +1,146 @@
+{% extends "public_site/base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ profile.company_name }}{% endblock %}
+
+{% block public_content %}
+<section class="site-company-hero">
+  <div class="site-company-hero-main">
+    <span class="eyebrow">{{ sector_label or 'Entreprise' }}</span>
+    <h1>{{ profile.company_name }}</h1>
+    {% if profile.headline %}<p class="site-company-headline">{{ profile.headline }}</p>{% endif %}
+    <div class="site-company-meta">
+      {% if profile.city %}<span>{{ icon('building', 15) }} {{ profile.city }}</span>{% endif %}
+      {% if profile.address %}<span>{{ profile.address }}</span>{% endif %}
+      {% if profile.phone %}<span>{{ icon('phone', 15) }} <a class="link" href="tel:{{ profile.phone }}">{{ profile.phone }}</a></span>{% endif %}
+      {% if profile.email %}<span>{{ icon('mail', 15) }} <a class="link" href="mailto:{{ profile.email }}">{{ profile.email }}</a></span>{% endif %}
+      {% if whatsapp_digits %}<span><a class="link" href="https://wa.me/{{ whatsapp_digits }}" target="_blank" rel="noopener">WhatsApp</a></span>{% endif %}
+      {% if profile.website %}<span><a class="link" href="{{ profile.website }}" target="_blank" rel="noopener">{{ profile.website }}</a></span>{% endif %}
+    </div>
+  </div>
+  <div class="site-company-hero-actions">
+    {% if profile.accept_requests %}
+    <a class="btn btn-primary" href="#demande">{{ icon('send', 17) }} Demander un devis</a>
+    {% endif %}
+  </div>
+</section>
+
+{% if profile.description %}
+<section class="site-section">
+  <div class="card site-prose">
+    <h2>Présentation</h2>
+    <p>{{ profile.description }}</p>
+  </div>
+</section>
+{% endif %}
+
+<section class="site-section" id="catalogue">
+  <div class="site-section-head">
+    <div>
+      <span class="eyebrow">Catalogue</span>
+      <h2>Produits et services</h2>
+    </div>
+  </div>
+  {% if products %}
+  <div class="site-products-grid">
+    {% for p in products %}
+    <article class="site-product-card">
+      <div class="site-card-head">
+        <span class="badge {{ 'badge-service' if p.is_service else 'badge-product' }}">{{ 'Service' if p.is_service else 'Produit' }}</span>
+        {% if p.category %}<span class="site-meta">{{ p.category }}</span>{% endif %}
+      </div>
+      <h3>{{ p.name }}</h3>
+      {% if p.description %}<p class="site-card-text">{{ p.description }}</p>{% endif %}
+      <div class="site-product-foot">
+        <span class="site-price">
+          {% if profile.show_prices %}{{ p.price|money(profile.company_currency) }}{% else %}Prix sur demande{% endif %}
+        </span>
+        {% if p.unit %}<span class="site-meta">/ {{ p.unit }}</span>{% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state empty-state-sm"><p class="muted">Aucun produit public pour le moment.</p></div>
+  {% endif %}
+</section>
+
+{% if profile.accept_requests %}
+<section class="site-section" id="demande">
+  <div class="card site-request-card">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Demande de devis</span>
+        <h2>Décrivez votre besoin</h2>
+        <p class="card-sub">Votre demande est envoyée directement à {{ profile.company_name }}. Vous serez recontacté(e) par e-mail ou téléphone.</p>
+      </div>
+    </div>
+    {% if errors.get('form') %}
+    <div class="alert alert-error alert-inline" role="alert"><span class="alert-text">{{ errors.get('form') }}</span></div>
+    {% endif %}
+    <form method="post" action="{{ url_for('acquisition.public_request', slug=profile.slug) }}" class="form-card">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source" value="{{ source }}">
+      <div class="hp-field" aria-hidden="true">
+        <label for="request-website">Ne pas remplir</label>
+        <input id="request-website" type="text" name="website" tabindex="-1" autocomplete="off">
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="request-name">Votre nom <span class="req">*</span></label>
+          <input class="input {{ 'input-error' if errors.get('name') }}" id="request-name" name="name" type="text" maxlength="120" value="{{ data.name }}" required>
+          {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="request-company">Entreprise</label>
+          <input class="input" id="request-company" name="company" type="text" maxlength="160" value="{{ data.company }}">
+        </div>
+        <div class="field">
+          <label for="request-email">E-mail</label>
+          <input class="input {{ 'input-error' if errors.get('email') }}" id="request-email" name="email" type="email" maxlength="160" value="{{ data.email }}">
+          {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="request-phone">Téléphone</label>
+          <input class="input" id="request-phone" name="phone" type="tel" maxlength="40" value="{{ data.phone }}">
+        </div>
+        <div class="field">
+          <label for="request-city">Ville</label>
+          <input class="input" id="request-city" name="city" type="text" maxlength="80" value="{{ data.city }}">
+        </div>
+        {% if errors.get('contact') %}<p class="field-error field-full">{{ errors.get('contact') }}</p>{% endif %}
+        <div class="field field-full">
+          <label for="request-message">Votre message</label>
+          <textarea class="textarea input {{ 'input-error' if errors.get('message') }}" id="request-message" name="message" rows="5" maxlength="2000">{{ data.message }}</textarea>
+          {% if errors.get('message') %}<p class="field-error">{{ errors.get('message') }}</p>{% endif %}
+        </div>
+      </div>
+      {% if products %}
+      <fieldset class="site-product-picker">
+        <legend>Produits ou services souhaités (facultatif)</legend>
+        {% if errors.get('products') %}<p class="field-error">{{ errors.get('products') }}</p>{% endif %}
+        <div class="site-product-options">
+          {% for p in products %}
+          <label class="checkbox">
+            <input type="checkbox" name="product_ids" value="{{ p.id }}">
+            <span><strong>{{ p.name }}</strong>{% if p.unit %}<small>{{ p.unit }}</small>{% endif %}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      {% endif %}
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">{{ icon('send', 17) }} Envoyer ma demande</button>
+      </div>
+      <p class="hint">Votre demande est enregistrée dans l'espace de l'entreprise. Aucun e-mail automatique n'est envoyé depuis ce formulaire.</p>
+    </form>
+  </div>
+</section>
+{% else %}
+<section class="site-section">
+  <div class="card site-prose">
+    <h2>Demandes en ligne indisponibles</h2>
+    <p>Cette entreprise ne reçoit pas de demandes de devis en ligne pour le moment. Utilisez ses coordonnées ci-dessus pour la contacter.</p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

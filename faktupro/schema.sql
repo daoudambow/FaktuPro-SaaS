@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS products (
     stock_alert INTEGER NOT NULL DEFAULT 5 CHECK (stock_alert >= 0),
     is_service INTEGER NOT NULL DEFAULT 0 CHECK (is_service IN (0, 1)),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    is_public INTEGER NOT NULL DEFAULT 0 CHECK (is_public IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (company_id, sku)
@@ -508,3 +509,58 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_number
     ON payment_receipts(company_id, number);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment
     ON payment_receipts(company_id, payment_id);
+
+CREATE TABLE IF NOT EXISTS public_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL UNIQUE REFERENCES companies(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    is_published INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
+    sector TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    whatsapp TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    website TEXT NOT NULL DEFAULT '',
+    show_prices INTEGER NOT NULL DEFAULT 1 CHECK (show_prices IN (0, 1)),
+    accept_requests INTEGER NOT NULL DEFAULT 1 CHECK (accept_requests IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_public_profiles_published
+    ON public_profiles(is_published, sector);
+CREATE INDEX IF NOT EXISTS idx_products_company_public
+    ON products(company_id, is_public);
+
+CREATE TABLE IF NOT EXISTS quote_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    company TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    requested_items TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'web'
+        CHECK (source IN ('web', 'qr', 'annuaire', 'whatsapp', 'manual', 'other')),
+    status TEXT NOT NULL DEFAULT 'new'
+        CHECK (status IN ('new', 'contacted', 'quote_preparing', 'quote_sent', 'won', 'lost', 'spam', 'archived')),
+    internal_note TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_quote_requests_company_status
+    ON quote_requests(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_quote_requests_company_created
+    ON quote_requests(company_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_quote_requests_ip_created
+    ON quote_requests(ip, created_at);

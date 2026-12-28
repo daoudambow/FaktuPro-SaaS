@@ -152,6 +152,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             app.logger.exception("Initialisation Sentry impossible")
 
     # Blueprints
+    from .acquisition import bp as acquisition_bp
     from .admin import bp as admin_bp
     from .assistant import bp as assistant_bp
     from .auth import bp as auth_bp
@@ -177,6 +178,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     app.register_blueprint(reminders_bp)
     app.register_blueprint(assistant_bp)
+    app.register_blueprint(acquisition_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(companies_bp)
     app.register_blueprint(invitations_bp)
@@ -226,11 +228,28 @@ def create_app(test_config: dict | None = None) -> Flask:
     def _csrf_exempt(endpoint: str | None) -> bool:
         return bool(endpoint and (endpoint.startswith("billing.webhook") or endpoint == "reminders.trigger"))
 
+    def _is_public_acquisition(endpoint: str | None) -> bool:
+        return bool(
+            endpoint
+            and endpoint in (
+                "acquisition.annuaire",
+                "acquisition.public_profile",
+                "acquisition.public_request",
+                "acquisition.public_request_alias",
+                "acquisition.public_request_root",
+                "acquisition.public_merci",
+            )
+        )
+
     def _subscription_exempt(endpoint: str | None) -> bool:
         if not endpoint:
             return False
         prefixes = ("static", "auth.", "billing.", "companies.", "platform.", "main.branding_logo")
-        return endpoint == "main.index" or endpoint.startswith(prefixes)
+        return (
+            endpoint == "main.index"
+            or endpoint.startswith(prefixes)
+            or _is_public_acquisition(endpoint)
+        )
 
     # ------------------------------------------------------------------
     # Sécurité : CSRF, chargement utilisateur, entreprise active, premier démarrage
@@ -330,6 +349,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     or endpoint.startswith("auth.")
                     or endpoint.startswith("invitations.")
                     or endpoint.startswith("billing.webhook")
+                    or _is_public_acquisition(endpoint)
                 )
                 if not public:
                     flash("Votre session a expiré. Veuillez vous reconnecter.", "warning")
@@ -339,7 +359,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             user_count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         except Exception:
             user_count = 0
-        if user_count == 0 and request.endpoint not in ("auth.setup", "health"):
+        if (
+            user_count == 0
+            and request.endpoint not in ("auth.setup", "health")
+            and not _is_public_acquisition(request.endpoint)
+        ):
             return redirect(url_for("auth.setup"))
 
         if (
@@ -382,6 +406,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     def _inject_globals():
         app_settings = {}
         low_stock_count = 0
+        new_requests_count = 0
         companies = []
         try:
             db = db_module.get_db()
@@ -393,6 +418,17 @@ def create_app(test_config: dict | None = None) -> Flask:
                         "WHERE company_id = ? AND is_service = 0 AND is_active = 1 AND stock <= stock_alert",
                         (g.company["id"],),
                     ).fetchone()[0]
+                    try:
+                        new_requests_count = int(
+                            db.execute(
+                                "SELECT COUNT(*) FROM quote_requests "
+                                "WHERE company_id = ? AND status = 'new'",
+                                (g.company["id"],),
+                            ).fetchone()[0]
+                            or 0
+                        )
+                    except Exception:
+                        new_requests_count = 0
                     companies = user_companies(db, g.user["id"])
         except Exception:
             pass
@@ -404,6 +440,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "today": date.today().strftime("%d/%m/%Y"),
             "today_iso": date.today().isoformat(),
             "low_stock_count": low_stock_count,
+            "new_requests_count": new_requests_count,
             "user_companies": companies,
             "subscription_state": g.get("subscription_state"),
         }

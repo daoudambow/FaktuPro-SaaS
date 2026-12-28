@@ -1,0 +1,18 @@
+{% extends "public_site/base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Demande envoyée{% endblock %}
+
+{% block public_content %}
+<section class="site-section site-thanks">
+  <div class="card site-thanks-card">
+    <span class="site-thanks-icon">{{ icon('check-circle', 30) }}</span>
+    <span class="eyebrow">Demande enregistrée</span>
+    <h1>Merci, votre demande a bien été envoyée.</h1>
+    <p>{{ profile.company_name }} a reçu votre demande et vous contactera prochainement.</p>
+    <div class="form-actions site-thanks-actions">
+      <a class="btn btn-primary" href="{{ url_for('acquisition.public_profile', slug=profile.slug) }}">Retour à la page de l'entreprise</a>
+      <a class="btn btn-secondary" href="{{ url_for('acquisition.annuaire') }}">Voir l'annuaire</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

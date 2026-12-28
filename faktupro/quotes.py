@@ -282,6 +282,42 @@ def _insert_quote_items(db, cid: int, quote_id: int, items: list[dict]) -> None:
         )
 
 
+def create_draft_quote(
+    db,
+    cid: int,
+    *,
+    client_id: int,
+    issue_date: str,
+    notes: str,
+    items: list[dict],
+    tax_rate: float,
+    currency_code: str,
+    exchange_rate: float,
+    created_by: int,
+    valid_until: str | None = None,
+    discount: int = 0,
+) -> tuple[int, str, dict]:
+    """Insère un devis brouillon et ses lignes sans valider la transaction."""
+    totals = compute_totals(items, discount, tax_rate)
+    number = _next_quote_number(db, cid, issue_date[:4])
+    cur = db.execute(
+        """
+        INSERT INTO quotes (company_id, number, client_id, status, issue_date, valid_until,
+                            notes, subtotal, discount, tax_rate, tax_amount, total,
+                            currency_code, exchange_rate, created_by)
+        VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid, number, client_id, issue_date, valid_until, notes,
+            totals["subtotal"], totals["discount"], tax_rate, totals["tax_amount"],
+            totals["total"], currency_code, exchange_rate, created_by,
+        ),
+    )
+    quote_id = cur.lastrowid
+    _insert_quote_items(db, cid, quote_id, items)
+    return quote_id, number, totals
+
+
 def _render_quote_form(db, data, items, errors, quote=None):
     cid = g.company["id"]
     base_code = active_currency_code()
@@ -402,23 +438,20 @@ def create():
         data, items, errors = _parse_quote_form(request.form, db, settings)
         if not errors:
             with db:
-                number = _next_quote_number(db, cid, data["_issue_date"][:4])
-                cur = db.execute(
-                    """
-                    INSERT INTO quotes (company_id, number, client_id, status, issue_date, valid_until,
-                                        notes, subtotal, discount, tax_rate, tax_amount, total,
-                                        currency_code, exchange_rate, created_by)
-                    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        cid, number, data["_client_id"], data["_issue_date"], data["_valid_until"],
-                        data["notes"], data["subtotal"], data["discount"], data["_tax_rate"],
-                        data["tax_amount"], data["total"], data["currency_code"],
-                        data["exchange_rate"], g.user["id"],
-                    ),
+                quote_id, number, _totals = create_draft_quote(
+                    db,
+                    cid,
+                    client_id=data["_client_id"],
+                    issue_date=data["_issue_date"],
+                    valid_until=data["_valid_until"],
+                    notes=data["notes"],
+                    items=items,
+                    discount=data["discount"],
+                    tax_rate=data["_tax_rate"],
+                    currency_code=data["currency_code"],
+                    exchange_rate=data["exchange_rate"],
+                    created_by=g.user["id"],
                 )
-                quote_id = cur.lastrowid
-                _insert_quote_items(db, cid, quote_id, items)
                 log_activity(db, "creation", "devis", quote_id, f"Devis {number} créé (brouillon)")
             flash(f"Devis {number} créé en brouillon.", "success")
             return redirect(url_for("quotes.detail", quote_id=quote_id))

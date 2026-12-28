@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Ma page publique{% endblock %}
+{% block page_title %}Ma page publique{% endblock %}
+{% block page_subtitle %}Publiez une vitrine de votre entreprise, présentez vos produits et recevez des demandes de devis.{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">{{ icon('arrow-left', 17) }} Tableau de bord</a>
+{% endblock %}
+
+{% block content %}
+{% if public_url %}
+<section class="card acquisition-preview-card">
+  <div class="card-head">
+    <div>
+      <h2>Votre page publique</h2>
+      <p class="card-sub">Adresse publique générée à partir de la configuration de l'application.</p>
+    </div>
+    {% if profile and profile.is_published %}
+    <span class="badge badge-paid">Publiée</span>
+    {% else %}
+    <span class="badge badge-draft">Non publiée</span>
+    {% endif %}
+  </div>
+  <div class="acquisition-url-row">
+    <code class="acquisition-url">{{ public_url }}</code>
+    <a class="btn btn-secondary btn-sm" href="{{ public_url }}" target="_blank" rel="noopener">{{ icon('eye', 15) }} Ouvrir</a>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('acquisition.qr_svg') }}" download>{{ icon('download', 15) }} Télécharger le QR code (SVG)</a>
+  </div>
+  <p class="hint">Le QR code encode l'adresse publique avec la source « qr » pour suivre l'origine des demandes.</p>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('acquisition.ma_page_publique') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="profile_flags_present" value="1">
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Paramètres de la page</h2>
+        <p class="card-sub">Adresse, secteur et options de publication.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="slug">Adresse de la page <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('slug') }}" id="slug" name="slug" type="text" value="{{ data.slug }}" maxlength="80" pattern="[a-z0-9][a-z0-9-]{1,78}[a-z0-9]" required>
+        <p class="hint">Minuscules, chiffres et tirets uniquement (3 à 80 caractères). Exemple : mon-entreprise.</p>
+        {% if errors.get('slug') %}<p class="field-error">{{ errors.get('slug') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="sector">Secteur d'activité</label>
+        <select class="input select {{ 'input-error' if errors.get('sector') }}" id="sector" name="sector">
+          <option value="">Non précisé</option>
+          {% for key, label in sectors.items() %}
+          <option value="{{ key }}" {{ 'selected' if data.sector == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% if errors.get('sector') %}<p class="field-error">{{ errors.get('sector') }}</p>{% endif %}
+      </div>
+      <div class="field field-full">
+        <label for="headline">Accroche</label>
+        <input class="input {{ 'input-error' if errors.get('headline') }}" id="headline" name="headline" type="text" value="{{ data.headline }}" maxlength="160" placeholder="Ex. Artisanat et décoration sur mesure à Dakar">
+        {% if errors.get('headline') %}<p class="field-error">{{ errors.get('headline') }}</p>{% endif %}
+      </div>
+      <div class="field field-full">
+        <label for="description">Présentation</label>
+        <textarea class="textarea input {{ 'input-error' if errors.get('description') }}" id="description" name="description" rows="6" maxlength="2000">{{ data.description }}</textarea>
+        {% if errors.get('description') %}<p class="field-error">{{ errors.get('description') }}</p>{% endif %}
+      </div>
+      <div class="field field-full">
+        <div class="check-row">
+          <label class="checkbox">
+            <input type="checkbox" name="is_published" value="1" {{ 'checked' if data.is_published }}>
+            <span><strong>Publier ma page</strong><small>La page et l'entreprise deviennent visibles dans l'annuaire public.</small></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Coordonnées publiques</h2>
+        <p class="card-sub">Ces informations sont affichées sur votre page publique.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="city">Ville</label>
+        <input class="input {{ 'input-error' if errors.get('city') }}" id="city" name="city" type="text" value="{{ data.city }}" maxlength="80">
+        {% if errors.get('city') %}<p class="field-error">{{ errors.get('city') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="address">Adresse</label>
+        <input class="input {{ 'input-error' if errors.get('address') }}" id="address" name="address" type="text" value="{{ data.address }}" maxlength="240">
+        {% if errors.get('address') %}<p class="field-error">{{ errors.get('address') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="phone">Téléphone</label>
+        <input class="input {{ 'input-error' if errors.get('phone') }}" id="phone" name="phone" type="tel" value="{{ data.phone }}" maxlength="40">
+        {% if errors.get('phone') %}<p class="field-error">{{ errors.get('phone') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="whatsapp">Numéro WhatsApp</label>
+        <input class="input {{ 'input-error' if errors.get('whatsapp') }}" id="whatsapp" name="whatsapp" type="tel" value="{{ data.whatsapp }}" maxlength="40" placeholder="Ex. +221 77 000 00 00">
+        {% if errors.get('whatsapp') %}<p class="field-error">{{ errors.get('whatsapp') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="email">Adresse e-mail</label>
+        <input class="input {{ 'input-error' if errors.get('email') }}" id="email" name="email" type="email" value="{{ data.email }}" maxlength="160">
+        {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="website">Site web</label>
+        <input class="input {{ 'input-error' if errors.get('website') }}" id="website" name="website" type="url" value="{{ data.website }}" maxlength="200" placeholder="https://www.exemple.com">
+        {% if errors.get('website') %}<p class="field-error">{{ errors.get('website') }}</p>{% endif %}
+      </div>
+      <div class="field field-full">
+        <div class="check-row">
+          <label class="checkbox">
+            <input type="checkbox" name="show_prices" value="1" {{ 'checked' if data.show_prices }}>
+            <span><strong>Afficher les prix</strong><small>Les visiteurs voient le prix de vos produits publics. Sinon, « Prix sur demande » est affiché.</small></span>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="accept_requests" value="1" {{ 'checked' if data.accept_requests }}>
+            <span><strong>Accepter les demandes de devis</strong><small>Active le formulaire de demande sur votre page publique.</small></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Produits et services publics</h2>
+        <p class="card-sub">Seuls les articles actifs et cochés sont affichés sur votre page publique (20 maximum).</p>
+      </div>
+    </div>
+    {% if products %}
+    <div class="acquisition-product-list">
+      {% for p in products %}
+      <label class="acquisition-product-row">
+        <input type="checkbox" name="public_product_ids" value="{{ p.id }}" {{ 'checked' if p.id in selected_ids }}>
+        <span class="acquisition-product-main">
+          <strong>{{ p.name }}</strong>
+          <small>{{ p.sku or 'Sans code' }} · {{ p.price|money(g.company.base_currency) }}</small>
+        </span>
+        {% if not p.is_active %}
+        <span class="badge badge-draft">Inactif</span>
+        {% elif p.is_public %}
+        <span class="badge badge-paid">Public</span>
+        {% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state empty-state-sm">
+      <p class="muted">Aucun produit dans le catalogue. Ajoutez des produits ou services pour les présenter sur votre page publique.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="form-actions form-actions-sticky">
+    <a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">Annuler</a>
+    <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Enregistrer la page publique</button>
+  </div>
+</form>
+{% endblock %}

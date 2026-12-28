@@ -1,0 +1,62 @@
+{% extends "public_site/base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Annuaire des entreprises{% endblock %}
+
+{% block public_content %}
+<section class="site-hero site-hero-compact">
+  <span class="eyebrow">Annuaire</span>
+  <h1>Trouvez une entreprise et demandez un devis</h1>
+  <p>Des entreprises publiant leurs produits, services et coordonnées pour répondre à vos besoins.</p>
+  <form class="site-search-form" method="get" action="{{ url_for('acquisition.annuaire') }}" role="search">
+    <div class="field">
+      <label for="annuaire-q">Recherche</label>
+      <input class="input" id="annuaire-q" type="search" name="q" value="{{ q }}" placeholder="Nom, activité, ville…">
+    </div>
+    <div class="field">
+      <label for="annuaire-secteur">Secteur</label>
+      <select class="input select" id="annuaire-secteur" name="secteur">
+        <option value="">Tous les secteurs</option>
+        {% for key, label in sectors.items() %}
+        <option value="{{ key }}" {{ 'selected' if sector == key }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="site-search-actions">
+      <button class="btn btn-primary" type="submit">{{ icon('search', 17) }} Rechercher</button>
+      {% if q or sector %}<a class="btn btn-ghost" href="{{ url_for('acquisition.annuaire') }}">Réinitialiser</a>{% endif %}
+    </div>
+  </form>
+</section>
+
+<section class="site-section">
+  <div class="site-section-head">
+    <h2>{{ total }} entreprise{{ 's' if total != 1 }} trouvée{{ 's' if total != 1 }}</h2>
+  </div>
+  {% if profiles %}
+  <div class="site-directory-grid">
+    {% for p in profiles %}
+    <article class="site-directory-card">
+      <div class="site-card-head">
+        <span class="eyebrow">{{ sectors.get(p.sector, 'Entreprise') }}</span>
+        {% if p.city %}<span class="site-meta">{{ icon('building', 14) }} {{ p.city }}</span>{% endif %}
+      </div>
+      <h3><a class="site-card-link" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ p.company_name }}</a></h3>
+      {% if p.headline %}<p class="site-card-lead">{{ p.headline }}</p>{% endif %}
+      {% if p.description %}<p class="site-card-text">{{ p.description|truncate(150, true, '…') }}</p>{% endif %}
+      <div class="site-card-foot">
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ icon('eye', 15) }} Voir la page</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% if pages > 1 %}
+  <div class="site-pagination">
+    {{ m.pager(page, pages, url_for('acquisition.annuaire', page=page - 1, q=q or None, secteur=sector or None), url_for('acquisition.annuaire', page=page + 1, q=q or None, secteur=sector or None)) }}
+  </div>
+  {% endif %}
+  {% else %}
+  {{ m.empty_state("Aucune entreprise trouvée", "Modifiez votre recherche ou choisissez un autre secteur.") }}
+  {% endif %}
+</section>
+{% endblock %}

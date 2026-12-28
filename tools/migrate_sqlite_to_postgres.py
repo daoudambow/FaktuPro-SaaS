@@ -53,6 +53,8 @@ TABLES = [
     "user_backup_codes",
     "totp_pending",
     "branding_files",
+    "public_profiles",
+    "quote_requests",
 ]
 
 TABLES_WITH_ID = [t for t in TABLES if t not in ("settings", "company_currencies", "totp_pending")]

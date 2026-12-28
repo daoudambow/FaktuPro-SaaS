@@ -30,6 +30,7 @@ PG_TABLES = [
     "schema_migrations", "user_sessions", "user_backup_codes", "totp_pending",
     "branding_files",
     "reminders",
+    "public_profiles", "quote_requests",
 ]
 PG_TABLES_WITH_ID = [
     t for t in PG_TABLES

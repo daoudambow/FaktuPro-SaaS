@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Demandes de devis{% endblock %}
+{% block page_title %}Demandes{% endblock %}
+{% block page_subtitle %}{{ total }} demande{{ 's' if total != 1 }} de devis reçue{{ 's' if total != 1 }}{% endblock %}
+
+{% block topbar_actions %}
+{% if g.company %}
+<a class="btn btn-secondary" href="{{ url_for('acquisition.annuaire') }}" target="_blank" rel="noopener">{{ icon('eye', 17) }} Annuaire public</a>
+{% endif %}
+{% if g.user.role == 'admin' %}
+<a class="btn btn-primary" href="{{ url_for('acquisition.ma_page_publique') }}">{{ icon('settings', 17) }} Ma page publique</a>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="toolbar toolbar-wrap">
+  <div class="tabs" role="tablist" aria-label="Filtrer par statut">
+    <a class="tab {{ 'active' if status == '' }}" href="{{ url_for('acquisition.requests_list', q=q or None) }}">Toutes</a>
+    {% for key, label in status_labels.items() %}
+    <a class="tab {{ 'active' if status == key }}" href="{{ url_for('acquisition.requests_list', status=key, q=q or None) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form class="search-form" method="get" action="{{ url_for('acquisition.requests_list') }}" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <span class="search-field">
+      {{ icon('search', 18) }}
+      <input class="input" type="search" name="q" value="{{ q }}" placeholder="Nom, société, e-mail, téléphone, message…" aria-label="Rechercher une demande">
+    </span>
+    <button class="btn btn-secondary" type="submit">Rechercher</button>
+    {% if q %}<a class="btn btn-ghost" href="{{ url_for('acquisition.requests_list', status=status or None) }}">Réinitialiser</a>{% endif %}
+  </form>
+</div>
+
+<section class="card">
+  {% if demandes %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Reçue le</th>
+          <th>Contact</th>
+          <th>Société</th>
+          <th>Source</th>
+          <th>Statut</th>
+          <th>Devis</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in demandes %}
+        <tr>
+          <td class="nowrap">{{ d.created_at|datetimefr }}</td>
+          <td>
+            <strong>{{ d.name }}</strong>
+            {% if d.email %}<div class="muted small">{{ d.email }}</div>{% endif %}
+            {% if d.phone %}<div class="muted small">{{ d.phone }}</div>{% endif %}
+          </td>
+          <td>
+            {{ d.company or '—' }}
+            {% if d.city %}<div class="muted small">{{ d.city }}</div>{% endif %}
+          </td>
+          <td>{{ source_labels.get(d.source, 'Source inconnue') }}</td>
+          <td><span class="badge badge-request-{{ d.status }}">{{ status_labels.get(d.status, 'Statut inconnu') }}</span></td>
+          <td>
+            {% if d.quote_id and d.quote_number %}
+            <a class="link nowrap" href="{{ url_for('quotes.detail', quote_id=d.quote_id) }}">{{ d.quote_number }}</a>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('acquisition.request_detail', request_id=d.id) }}">{{ icon('eye', 15) }} Voir</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-foot">
+    {{ m.pager(page, pages, url_for('acquisition.requests_list', page=page - 1, q=q or None, status=status or None), url_for('acquisition.requests_list', page=page + 1, q=q or None, status=status or None)) }}
+  </div>
+  {% endif %}
+  {% elif q or status %}
+  {{ m.empty_state("Aucune demande trouvée", "Aucune demande de devis ne correspond à ces critères. Essayez un autre statut ou une autre recherche.") }}
+  {% else %}
+  {{ m.empty_state("Aucune demande pour le moment", "Publiez votre page publique et partagez-la pour recevoir des demandes de devis de vos prospects.") }}
+  {% if g.user.role == 'admin' %}
+  <div class="empty-action"><a class="btn btn-primary" href="{{ url_for('acquisition.ma_page_publique') }}">{{ icon('settings', 17) }} Configurer ma page publique</a></div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

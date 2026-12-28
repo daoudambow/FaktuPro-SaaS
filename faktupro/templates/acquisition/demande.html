@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Demande #{{ demande.id }}{% endblock %}
+{% block page_title %}Demande #{{ demande.id }}{% endblock %}
+{% block page_subtitle %}{{ demande.name }}{% if demande.company %} — {{ demande.company }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('acquisition.requests_list') }}">{{ icon('arrow-left', 17) }} Demandes</a>
+{% if can_write and not demande.quote_id %}
+<a class="btn btn-primary" href="{{ url_for('acquisition.request_prepare_quote', request_id=demande.id) }}">{{ icon('invoice', 17) }} Préparer un devis</a>
+{% endif %}
+{% if demande.quote_id %}
+<a class="btn btn-secondary" href="{{ url_for('quotes.detail', quote_id=demande.quote_id) }}">{{ icon('invoice', 17) }} Voir le devis {{ demande.quote_number or '' }}</a>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Demande de devis</h2>
+          <p class="card-sub">Reçue le {{ demande.created_at|datetimefr }}</p>
+        </div>
+        <span class="badge badge-request-{{ demande.status }}">{{ status_labels.get(demande.status, 'Statut inconnu') }}</span>
+      </div>
+      <dl class="acquisition-facts">
+        <div><dt>Source</dt><dd>{{ source_labels.get(demande.source, 'Source inconnue') }}</dd></div>
+        <div><dt>Nom du contact</dt><dd>{{ demande.name }}</dd></div>
+        <div><dt>Société</dt><dd>{{ demande.company or '—' }}</dd></div>
+        <div><dt>E-mail</dt><dd>{% if demande.email %}<a class="link" href="mailto:{{ demande.email }}">{{ demande.email }}</a>{% else %}—{% endif %}</dd></div>
+        <div><dt>Téléphone</dt><dd>{% if demande.phone %}<a class="link" href="tel:{{ demande.phone }}">{{ demande.phone }}</a>{% else %}—{% endif %}</dd></div>
+        <div><dt>Ville</dt><dd>{{ demande.city or '—' }}</dd></div>
+      </dl>
+      {% if demande.message %}
+      <div class="note-box">
+        <h3>Message du prospect</h3>
+        <p class="request-message">{{ demande.message }}</p>
+      </div>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Produits demandés</h2>
+          <p class="card-sub">{{ items|length }} article{{ 's' if items|length != 1 }} sélectionné{{ 's' if items|length != 1 }}</p>
+        </div>
+      </div>
+      {% if items %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Article</th>
+              <th>Unité</th>
+              <th class="num">Prix indicatif</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in items %}
+            <tr>
+              <td>{{ item.name or 'Article' }}</td>
+              <td>{{ item.unit or '—' }}</td>
+              <td class="num nowrap">{{ item.price|money(g.company.base_currency) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Aucun produit précis n'a été sélectionné. Le message du prospect sert de base au devis.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Suivi interne</h2>
+          <p class="card-sub">Statut et notes visibles uniquement par votre équipe.</p>
+        </div>
+      </div>
+      {% if can_write %}
+      <form method="post" action="{{ url_for('acquisition.request_status', request_id=demande.id) }}" class="form-stack acquisition-form-tight">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="status">Statut de la demande</label>
+          <select class="input select" id="status" name="status">
+            {% for key, label in status_labels.items() %}
+            <option value="{{ key }}" {{ 'selected' if demande.status == key }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-secondary">{{ icon('check-circle', 16) }} Mettre à jour</button>
+        </div>
+      </form>
+      <form method="post" action="{{ url_for('acquisition.request_note', request_id=demande.id) }}" class="form-stack acquisition-form-tight">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="internal_note">Note interne</label>
+          <textarea class="textarea input" id="internal_note" name="internal_note" rows="5" maxlength="2000">{{ demande.internal_note }}</textarea>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-secondary">{{ icon('edit', 16) }} Enregistrer la note</button>
+        </div>
+      </form>
+      {% else %}
+      <dl class="acquisition-facts">
+        <div><dt>Statut</dt><dd>{{ status_labels.get(demande.status, 'Statut inconnu') }}</dd></div>
+        <div><dt>Note interne</dt><dd>{{ demande.internal_note or 'Aucune note.' }}</dd></div>
+      </dl>
+      <p class="hint">Votre rôle permet de consulter la demande, sans modifier son statut ni préparer de devis.</p>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Devis associé</h2>
+          <p class="card-sub">La préparation crée un brouillon sans effet sur le stock.</p>
+        </div>
+      </div>
+      {% if demande.quote_id %}
+      <p class="muted">Un devis a été préparé pour cette demande.</p>
+      <div class="form-actions acquisition-align-start">
+        <a class="btn btn-secondary" href="{{ url_for('quotes.detail', quote_id=demande.quote_id) }}">{{ icon('invoice', 16) }} Voir le devis {{ demande.quote_number or '' }}</a>
+      </div>
+      {% if demande.client_id %}
+      <p class="hint">Client associé : <a class="link" href="{{ url_for('clients.detail', client_id=demande.client_id) }}">{{ demande.client_name or 'Voir la fiche client' }}</a></p>
+      {% endif %}
+      {% elif can_write %}
+      <p class="muted">Aucun devis n'est encore associé à cette demande.</p>
+      <div class="form-actions acquisition-align-start">
+        <a class="btn btn-primary" href="{{ url_for('acquisition.request_prepare_quote', request_id=demande.id) }}">{{ icon('invoice', 16) }} Préparer un devis</a>
+      </div>
+      {% else %}
+      <p class="muted">Aucun devis n'est encore associé à cette demande.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

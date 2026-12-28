@@ -21,6 +21,7 @@ PG_TABLES_WITH_ID = {
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
     "quotes", "quote_items", "expenses", "credit_approvals", "stock_movements",
     "suppliers", "supplier_invoices", "supplier_payments",
+    "public_profiles", "quote_requests",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
     "user_backup_codes",
 }
@@ -579,6 +580,9 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "sent_at": "TEXT",
             "recipient_email": "TEXT",
         },
+        "products": {
+            "is_public": "INTEGER NOT NULL DEFAULT 0",
+        },
     }
     for table, cols in additions.items():
         if not _table_exists(conn, table):
@@ -587,6 +591,11 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         for col, ddl in cols.items():
             if col not in current:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    if _table_exists(conn, "products"):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_products_company_public "
+            "ON products(company_id, is_public)"
+        )
     if _table_exists(conn, "payments"):
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_company_idempotency "
@@ -784,6 +793,71 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment "
             "ON payment_receipts(company_id, payment_id)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS public_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL UNIQUE REFERENCES companies(id) ON DELETE CASCADE,
+                slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                is_published INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
+                sector TEXT NOT NULL DEFAULT '',
+                headline TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                city TEXT NOT NULL DEFAULT '',
+                address TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                whatsapp TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                website TEXT NOT NULL DEFAULT '',
+                show_prices INTEGER NOT NULL DEFAULT 1 CHECK (show_prices IN (0, 1)),
+                accept_requests INTEGER NOT NULL DEFAULT 1 CHECK (accept_requests IN (0, 1)),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_public_profiles_published "
+            "ON public_profiles(is_published, sector)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS quote_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+                client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+                quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL,
+                name TEXT NOT NULL,
+                company TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                city TEXT NOT NULL DEFAULT '',
+                message TEXT NOT NULL DEFAULT '',
+                requested_items TEXT NOT NULL DEFAULT '[]',
+                source TEXT NOT NULL DEFAULT 'web'
+                    CHECK (source IN ('web', 'qr', 'annuaire', 'whatsapp', 'manual', 'other')),
+                status TEXT NOT NULL DEFAULT 'new'
+                    CHECK (status IN ('new', 'contacted', 'quote_preparing', 'quote_sent', 'won', 'lost', 'spam', 'archived')),
+                internal_note TEXT NOT NULL DEFAULT '',
+                ip TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_requests_company_status "
+            "ON quote_requests(company_id, status)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_requests_company_created "
+            "ON quote_requests(company_id, created_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_requests_ip_created "
+            "ON quote_requests(ip, created_at)"
+        )
     _migrate_role_checks_sqlite(conn)
 
 
@@ -819,10 +893,17 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
             "sent_at": "TEXT",
             "recipient_email": "TEXT",
         },
+        "products": {
+            "is_public": "INTEGER NOT NULL DEFAULT 0",
+        },
     }
     for table, cols in additions.items():
         for col, ddl in cols.items():
             conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_products_company_public "
+        "ON products(company_id, is_public)"
+    )
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_company_idempotency "
         "ON payments(company_id, idempotency_key)"
@@ -1016,6 +1097,75 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_company_payment "
         "ON payment_receipts(company_id, payment_id)"
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public_profiles (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL UNIQUE REFERENCES companies(id) ON DELETE CASCADE,
+            slug TEXT NOT NULL,
+            is_published INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
+            sector TEXT NOT NULL DEFAULT '',
+            headline TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            whatsapp TEXT NOT NULL DEFAULT '',
+            email TEXT NOT NULL DEFAULT '',
+            website TEXT NOT NULL DEFAULT '',
+            show_prices INTEGER NOT NULL DEFAULT 1 CHECK (show_prices IN (0, 1)),
+            accept_requests INTEGER NOT NULL DEFAULT 1 CHECK (accept_requests IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_public_profiles_slug_lower "
+        "ON public_profiles (LOWER(slug))"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_public_profiles_published "
+        "ON public_profiles(is_published, sector)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS quote_requests (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
+            client_id BIGINT REFERENCES clients(id) ON DELETE SET NULL,
+            quote_id BIGINT REFERENCES quotes(id) ON DELETE SET NULL,
+            name TEXT NOT NULL,
+            company TEXT NOT NULL DEFAULT '',
+            email TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT '',
+            message TEXT NOT NULL DEFAULT '',
+            requested_items TEXT NOT NULL DEFAULT '[]',
+            source TEXT NOT NULL DEFAULT 'web'
+                CHECK (source IN ('web', 'qr', 'annuaire', 'whatsapp', 'manual', 'other')),
+            status TEXT NOT NULL DEFAULT 'new'
+                CHECK (status IN ('new', 'contacted', 'quote_preparing', 'quote_sent', 'won', 'lost', 'spam', 'archived')),
+            internal_note TEXT NOT NULL DEFAULT '',
+            ip TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_quote_requests_company_status "
+        "ON quote_requests(company_id, status)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_quote_requests_company_created "
+        "ON quote_requests(company_id, created_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_quote_requests_ip_created "
+        "ON quote_requests(ip, created_at)"
+    )
     for table in ("users", "memberships", "invitations"):
         constraint = f"{table}_role_check"
         conn.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {constraint}")
@@ -1036,6 +1186,17 @@ def _init_postgres(dsn: str, reset: bool = False) -> None:
         if reset:
             raw.execute("DROP SCHEMA IF EXISTS public CASCADE")
             raw.execute("CREATE SCHEMA public")
+        raw.execute(
+            """
+            DO $$
+            BEGIN
+                IF to_regclass('public.products') IS NOT NULL THEN
+                    ALTER TABLE products
+                        ADD COLUMN IF NOT EXISTS is_public INTEGER NOT NULL DEFAULT 0;
+                END IF;
+            END $$;
+            """
+        )
         raw.execute(schema)
         raw.commit()
 
@@ -1075,6 +1236,14 @@ def init_db(path: str, dsn: str | None = None, reset: bool = False) -> None:
             conn.execute("PRAGMA synchronous = NORMAL")
         migrated = _migrate_legacy(conn)
         if not migrated:
+            if (
+                _table_exists(conn, "products")
+                and "is_public" not in _columns(conn, "products")
+            ):
+                conn.execute(
+                    "ALTER TABLE products ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0"
+                )
+                conn.commit()
             script = SCHEMA_PATH.read_text(encoding="utf-8")
             conn.executescript("BEGIN;\n" + script + "\nCOMMIT;")
             _seed_reference(conn)

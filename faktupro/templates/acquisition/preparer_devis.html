@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Préparer un devis{% endblock %}
+{% block page_title %}Préparer un devis{% endblock %}
+{% block page_subtitle %}Demande #{{ demande.id }} — {{ demande.name }}{% if demande.company %} ({{ demande.company }}){% endif %}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('acquisition.request_detail', request_id=demande.id) }}">{{ icon('arrow-left', 17) }} Retour à la demande</a>
+{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <form method="post" action="{{ url_for('acquisition.request_prepare_quote', request_id=demande.id) }}" class="form-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Client</h2>
+          <p class="card-sub">Sélectionnez un client existant ou laissez vide pour créer un nouveau client.</p>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field field-full">
+          <label for="client_id">Client existant</label>
+          <select class="input select {{ 'input-error' if errors.get('client_id') }}" id="client_id" name="client_id">
+            <option value="">— Nouveau client —</option>
+            {% for c in clients %}
+            <option value="{{ c.id }}" {{ 'selected' if data.client_id|string == c.id|string }}>{{ c.name }}{% if c.company %} — {{ c.company }}{% endif %}</option>
+            {% endfor %}
+          </select>
+          {% if errors.get('client_id') %}<p class="field-error">{{ errors.get('client_id') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="new_client_name">Nom du nouveau client</label>
+          <input class="input {{ 'input-error' if errors.get('new_client_name') }}" id="new_client_name" name="new_client_name" type="text" value="{{ data.new_client_name }}" maxlength="120">
+          {% if errors.get('new_client_name') %}<p class="field-error">{{ errors.get('new_client_name') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="new_client_company">Société</label>
+          <input class="input" id="new_client_company" name="new_client_company" type="text" value="{{ data.new_client_company }}" maxlength="160">
+        </div>
+        <div class="field">
+          <label for="new_client_email">E-mail</label>
+          <input class="input {{ 'input-error' if errors.get('new_client_email') }}" id="new_client_email" name="new_client_email" type="email" value="{{ data.new_client_email }}" maxlength="160">
+          {% if errors.get('new_client_email') %}<p class="field-error">{{ errors.get('new_client_email') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="new_client_phone">Téléphone</label>
+          <input class="input" id="new_client_phone" name="new_client_phone" type="tel" value="{{ data.new_client_phone }}" maxlength="40">
+        </div>
+        <div class="field">
+          <label for="new_client_city">Ville</label>
+          <input class="input" id="new_client_city" name="new_client_city" type="text" value="{{ data.new_client_city }}" maxlength="80">
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Ligne du devis</h2>
+          <p class="card-sub">Le devis est créé en brouillon dans la devise de base ({{ base_code }}).</p>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field field-full">
+          <label for="description">Désignation <span class="req">*</span></label>
+          <input class="input {{ 'input-error' if errors.get('description') }}" id="description" name="description" type="text" value="{{ data.description }}" maxlength="240" required>
+          {% if errors.get('description') %}<p class="field-error">{{ errors.get('description') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="quantity">Quantité <span class="req">*</span></label>
+          <input class="input {{ 'input-error' if errors.get('quantity') }}" id="quantity" name="quantity" type="number" min="1" step="1" value="{{ data.quantity }}" required>
+          {% if errors.get('quantity') %}<p class="field-error">{{ errors.get('quantity') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="unit_price">Prix unitaire ({{ base_code }}) <span class="req">*</span></label>
+          <input class="input {{ 'input-error' if errors.get('unit_price') }}" id="unit_price" name="unit_price" type="text" inputmode="{{ 'decimal' if base_decimals > 0 else 'numeric' }}" value="{{ data.unit_price }}" required>
+          {% if errors.get('unit_price') %}<p class="field-error">{{ errors.get('unit_price') }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label for="tax_rate">TVA (%)</label>
+          <input class="input {{ 'input-error' if errors.get('tax_rate') }}" id="tax_rate" name="tax_rate" type="text" inputmode="decimal" value="{{ data.tax_rate }}">
+          {% if errors.get('tax_rate') %}<p class="field-error">{{ errors.get('tax_rate') }}</p>{% endif %}
+        </div>
+        <div class="field field-full">
+          <label for="notes">Notes du devis</label>
+          <textarea class="textarea input" id="notes" name="notes" rows="4" maxlength="1000">{{ data.notes }}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <div class="form-actions form-actions-sticky">
+      <a class="btn btn-ghost" href="{{ url_for('acquisition.request_detail', request_id=demande.id) }}">Annuler</a>
+      <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Créer le devis brouillon</button>
+    </div>
+  </form>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Résumé de la demande</h2>
+          <p class="card-sub">Informations transmises par le prospect.</p>
+        </div>
+      </div>
+      <dl class="acquisition-facts">
+        <div><dt>Statut</dt><dd>{{ status_labels.get(demande.status, 'Statut inconnu') }}</dd></div>
+        <div><dt>Source</dt><dd>{{ source_labels.get(demande.source, 'Source inconnue') }}</dd></div>
+        <div><dt>Contact</dt><dd>{{ demande.name }}</dd></div>
+        <div><dt>Société</dt><dd>{{ demande.company or '—' }}</dd></div>
+        <div><dt>E-mail</dt><dd>{{ demande.email or '—' }}</dd></div>
+        <div><dt>Téléphone</dt><dd>{{ demande.phone or '—' }}</dd></div>
+      </dl>
+      {% if demande.message %}
+      <div class="note-box">
+        <h3>Message</h3>
+        <p class="request-message">{{ demande.message }}</p>
+      </div>
+      {% endif %}
+    </section>
+    <section class="card">
+      <h2>Création en brouillon</h2>
+      <p class="hint">La préparation crée un client si nécessaire et un devis brouillon avec une seule ligne. Aucun stock n'est mouvementé et aucune facture n'est créée. Un seul devis peut être préparé par demande.</p>
+    </section>
+  </div>
+</div>
+{% endblock %}

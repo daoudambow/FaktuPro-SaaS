@@ -66,6 +66,12 @@
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('quotes.') }}" href="{{ url_for('quotes.index') }}">
         {{ icon('invoice') }}<span>Devis</span>
       </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('acquisition.') and request.endpoint in ('acquisition.requests_list', 'acquisition.request_detail', 'acquisition.request_status', 'acquisition.request_status_alias', 'acquisition.request_note', 'acquisition.request_note_alias', 'acquisition.request_prepare_quote', 'acquisition.request_prepare_quote_alias') }}" href="{{ url_for('acquisition.requests_list') }}">
+        {{ icon('mail') }}<span>Demandes</span>
+        {% if new_requests_count %}
+        <span class="nav-count" title="{{ new_requests_count }} nouvelle(s) demande(s) de devis">{{ new_requests_count }}</span>
+        {% endif %}
+      </a>
       <a class="nav-link {{ 'active' if request.endpoint == 'reminders.history' }}" href="{{ url_for('reminders.history') }}">
         {{ icon('send') }}<span>Relances</span>
       </a>
@@ -119,6 +125,9 @@
       </a>
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('credit_approvals.') }}" href="{{ url_for('credit_approvals.index') }}">
         {{ icon('shield') }}<span>Approbations</span>
+      </a>
+      <a class="nav-link {{ 'active' if request.endpoint in ('acquisition.ma_page_publique', 'acquisition.qr_svg', 'acquisition.qr_svg_alias') }}" href="{{ url_for('acquisition.ma_page_publique') }}">
+        {{ icon('building') }}<span>Ma page publique</span>
       </a>
       <a class="nav-link {{ 'active' if request.endpoint == 'admin.settings' }}" href="{{ url_for('admin.settings') }}">
         {{ icon('settings') }}<span>Paramètres</span>

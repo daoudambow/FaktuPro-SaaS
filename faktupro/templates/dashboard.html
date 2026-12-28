@@ -79,6 +79,10 @@
 </div>
 
 <div class="quick-stats">
+  <a class="quick-stat {{ 'quick-stat-warn' if new_requests_count }}" href="{{ url_for('acquisition.requests_list', status='new') }}">
+    <span class="quick-stat-icon">{{ icon('mail', 18) }}</span>
+    <span><strong>{{ new_requests_count }}</strong> nouvelle{{ 's' if new_requests_count != 1 }} demande{{ 's' if new_requests_count != 1 }} de devis</span>
+  </a>
   <a class="quick-stat" href="{{ url_for('clients.index') }}">
     <span class="quick-stat-icon">{{ icon('clients', 18) }}</span>
     <span><strong>{{ stats.clients_count }}</strong> client{{ 's' if stats.clients_count != 1 }}</span>
