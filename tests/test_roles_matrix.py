@@ -554,7 +554,7 @@ class RolesMatrixTests(unittest.TestCase):
         from faktupro.db import init_db
 
         old_schema = subprocess.run(
-            ["git", "show", "HEAD:faktupro/schema.sql"],
+            ["git", "show", "f92b7f1a9708b4918fdf8391495764f90e428440:faktupro/schema.sql"],
             cwd=str(ROOT),
             capture_output=True,
             text=True,
