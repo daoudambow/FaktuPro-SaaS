@@ -11,7 +11,7 @@ from flask import url_for  # noqa: F401  (gardé pour cohérence des blueprints)
 
 from .assistant_llm import summarize_with_llm
 from .credit_approvals import client_exposure_base
-from .currency import base_amount_sql, format_money
+from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql, format_money
 from .db import get_db
 from .decorators import login_required
 from .expenses import EXPENSE_CATEGORIES
@@ -154,7 +154,10 @@ def _receivables_result(db, cid: int, base: str, today: str) -> dict:
     stats = dashboard_financial_stats(db, cid, base, today)
     total = stats["outstanding"]
     remaining_expr = base_amount_sql(
-        "i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
     )
     rows = db.execute(
         f"""
@@ -163,7 +166,7 @@ def _receivables_result(db, cid: int, base: str, today: str) -> dict:
         FROM invoices i
         JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         WHERE i.company_id = ? AND i.status IN ('sent', 'partial')
-          AND i.total > i.amount_paid
+          AND i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL} > 0
         GROUP BY c.id, c.name, c.company
         ORDER BY total DESC, c.name COLLATE NOCASE, c.id
         LIMIT 5
@@ -204,7 +207,10 @@ def _overdue_result(db, cid: int, base: str, today: str) -> dict:
     count = stats["overdue_nb"]
     amount = stats["overdue_amount"]
     remaining_expr = base_amount_sql(
-        "i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
     )
     rows = db.execute(
         f"""
@@ -214,7 +220,8 @@ def _overdue_result(db, cid: int, base: str, today: str) -> dict:
         FROM invoices i
         JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         WHERE i.company_id = ? AND i.status IN ('sent', 'partial')
-          AND i.due_date < ? AND i.total > i.amount_paid
+          AND i.due_date < ?
+          AND i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL} > 0
         ORDER BY i.due_date ASC, i.id ASC
         LIMIT 10
         """,
@@ -266,7 +273,10 @@ def _overdue_result(db, cid: int, base: str, today: str) -> dict:
 
 def _expected_result(db, cid: int, base: str, today: str) -> dict:
     remaining_expr = base_amount_sql(
-        "i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
     )
     rows = db.execute(
         f"""
@@ -275,7 +285,7 @@ def _expected_result(db, cid: int, base: str, today: str) -> dict:
         FROM invoices i
         JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         WHERE i.company_id = ? AND i.status IN ('sent', 'partial')
-          AND i.total > i.amount_paid
+          AND i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL} > 0
         ORDER BY i.due_date ASC, i.id ASC
         """,
         (cid,),

@@ -22,8 +22,15 @@ from .credit_approvals import (
     invoice_base_total,
     invoice_fingerprint,
 )
+from .credit_notes import (
+    STATUS_LABELS as CREDIT_NOTE_LABELS,
+    net_remaining,
+    status_for_net,
+    valid_credit_notes_total,
+)
 from .currency import (
     CURRENCIES,
+    VALID_CREDIT_NOTES_SQL,
     amount_input_value,
     amount_to_words_currency,
     base_amount_sql,
@@ -31,6 +38,7 @@ from .currency import (
     currency_decimals,
     currency_info,
     format_money,
+    valid_credit_notes_sql,
 )
 from .db import get_db
 from .decorators import admin_required, commercial_write_required, login_required, payment_entry_required
@@ -581,7 +589,8 @@ def index():
     page = min(page, pages)
     invoices = db.execute(
         f"""
-        SELECT i.*, c.name AS client_name, c.company AS client_company
+        SELECT i.*, c.name AS client_name, c.company AS client_company,
+               {VALID_CREDIT_NOTES_SQL} AS credit_notes_total
         FROM invoices i JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         {where}
         ORDER BY i.id DESC
@@ -701,6 +710,20 @@ def detail(invoice_id: int):
         """,
         (cid, invoice_id),
     ).fetchall()
+    credit_notes = db.execute(
+        """
+        SELECT cn.*, cu.name AS creator_name, au.name AS canceller_name
+        FROM credit_notes cn
+        LEFT JOIN users cu ON cu.id = cn.created_by
+        LEFT JOIN users au ON au.id = cn.cancelled_by
+        WHERE cn.company_id = ? AND cn.invoice_id = ?
+        ORDER BY cn.id DESC
+        """,
+        (cid, invoice_id),
+    ).fetchall()
+    credit_notes_total = sum(
+        int(note["amount"] or 0) for note in credit_notes if note["status"] == "valid"
+    )
     client_row = db.execute(
         "SELECT credit_limit FROM clients WHERE id = ? AND company_id = ?",
         (invoice["client_id"], cid),
@@ -738,7 +761,10 @@ def detail(invoice_id: int):
     )
 
     invoice, invoice_settings = snapshot.apply(invoice, get_settings(db))
-    remaining = max(0, invoice["total"] - invoice["amount_paid"])
+    remaining = net_remaining(invoice["total"], invoice["amount_paid"], credit_notes_total)
+    can_create_credit_note = (
+        invoice["status"] in ("sent", "partial") and remaining > 0
+    )
     wa_reminder_url = ""
     wa_reminder_text = ""
     if invoice["status"] in ("sent", "partial"):
@@ -763,6 +789,10 @@ def detail(invoice_id: int):
         new_exposure_if_validated=new_exposure_if_validated,
         needs_approval_request=needs_approval_request,
         approval_status_labels=CREDIT_APPROVAL_LABELS,
+        credit_notes=credit_notes,
+        credit_notes_total=credit_notes_total,
+        credit_note_status_labels=CREDIT_NOTE_LABELS,
+        can_create_credit_note=can_create_credit_note,
         remaining=remaining,
         payment_methods=PAYMENT_METHODS,
         today=today_iso(),
@@ -801,8 +831,9 @@ def envoyer_email(invoice_id: int):
         (invoice_id, cid),
     ).fetchall()
     invoice_view, invoice_settings = snapshot.apply(invoice, get_settings(db))
-    remaining = max(
-        0, int(invoice_view["total"] or 0) - int(invoice_view["amount_paid"] or 0)
+    credit_notes_total = valid_credit_notes_total(db, cid, invoice_id)
+    remaining = net_remaining(
+        invoice_view["total"], invoice_view["amount_paid"], credit_notes_total
     )
     subject, body = build_invoice_email(invoice_view, items, remaining, invoice_settings)
     try:
@@ -1032,10 +1063,15 @@ def validate(invoice_id: int):
             if client["credit_limit"] and g.user["role"] != "admin":
                 # Verrouille le client : deux validations simultanées ne dépassent pas le plafond.
                 db.execute("UPDATE clients SET credit_limit = credit_limit WHERE id = ?", (client["id"],))
-                expr = base_amount_sql("total - amount_paid", "exchange_rate", "currency_code", base)
+                expr = base_amount_sql(
+                    f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+                    "i.exchange_rate",
+                    "i.currency_code",
+                    base,
+                )
                 owed = db.execute(
-                    f"SELECT COALESCE(SUM({expr}), 0) FROM invoices "
-                    "WHERE company_id = ? AND client_id = ? AND status IN ('sent', 'partial')",
+                    f"SELECT COALESCE(SUM({expr}), 0) FROM invoices i "
+                    "WHERE i.company_id = ? AND i.client_id = ? AND i.status IN ('sent', 'partial')",
                     (cid, client["id"]),
                 ).fetchone()[0]
                 if owed > client["credit_limit"]:
@@ -1099,6 +1135,16 @@ def cancel(invoice_id: int):
     if invoice["amount_paid"] > 0:
         flash("Cette facture a déjà reçu des paiements : supprimez-les d'abord avant de l'annuler.", "error")
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    linked_credit_note = db.execute(
+        "SELECT number FROM credit_notes WHERE company_id = ? AND invoice_id = ? ORDER BY id LIMIT 1",
+        (cid, invoice_id),
+    ).fetchone()
+    if linked_credit_note:
+        flash(
+            "Cette facture possède des avoirs : annulez d'abord les avoirs avant d'annuler la facture.",
+            "error",
+        )
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
 
     rows = db.execute(
         "SELECT product_id, SUM(quantity) AS qty FROM invoice_items "
@@ -1109,8 +1155,9 @@ def cancel(invoice_id: int):
         # Le changement de statut passe en premier : une seule requête peut restaurer le stock.
         updated = db.execute(
             "UPDATE invoices SET status = 'cancelled', cancelled_at = datetime('now'), updated_at = datetime('now') "
-            "WHERE id = ? AND company_id = ? AND status = ? AND amount_paid = 0",
-            (invoice_id, cid, invoice["status"]),
+            "WHERE id = ? AND company_id = ? AND status = ? AND amount_paid = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM credit_notes WHERE invoice_id = ? AND company_id = ?)",
+            (invoice_id, cid, invoice["status"], invoice_id, cid),
         )
         if updated.rowcount != 1:
             flash("La facture a changé entre-temps : annulation non effectuée.", "error")
@@ -1179,9 +1226,21 @@ def delete(invoice_id: int):
             "error",
         )
         return redirect(url_for("invoices.detail", invoice_id=invoice_id))
+    linked_credit_note = db.execute(
+        "SELECT number FROM credit_notes WHERE company_id = ? AND invoice_id = ? ORDER BY id LIMIT 1",
+        (cid, invoice_id),
+    ).fetchone()
+    if linked_credit_note:
+        flash(
+            f"Impossible de supprimer cette facture : elle possède des avoirs ({linked_credit_note['number']}).",
+            "error",
+        )
+        return redirect(url_for("invoices.detail", invoice_id=invoice_id))
     with db:
         removed = db.execute(
-            "DELETE FROM invoices WHERE id = ? AND company_id = ? AND status = 'draft'", (invoice_id, cid)
+            "DELETE FROM invoices WHERE id = ? AND company_id = ? AND status = 'draft' "
+            "AND NOT EXISTS (SELECT 1 FROM credit_notes WHERE invoice_id = ? AND company_id = ?)",
+            (invoice_id, cid, invoice_id, cid),
         )
         if removed.rowcount != 1:
             flash("Cette facture n'est plus en brouillon.", "error")
@@ -1257,7 +1316,8 @@ def add_payment(invoice_id: int):
 
     code = invoice["currency_code"] or active_currency_code()
     decimals = currency_decimals(code)
-    remaining = invoice["total"] - invoice["amount_paid"]
+    credit_notes_total = valid_credit_notes_total(db, cid, invoice_id)
+    remaining = net_remaining(invoice["total"], invoice["amount_paid"], credit_notes_total)
     amount_raw = request.form.get("amount", "")
     amount = parse_amount(amount_raw, decimals)
     method = clean_line(request.form.get("method"), 40)
@@ -1279,12 +1339,15 @@ def add_payment(invoice_id: int):
 
     try:
         with db:
-            # Mise à jour conditionnelle et atomique : un envoi concurrent ne peut pas dépasser le total.
+            # Mise à jour conditionnelle et atomique : un envoi concurrent ne peut pas dépasser
+            # le total, avoirs valides déduits.
+            notes_sql = valid_credit_notes_sql("invoices.id", "invoices.company_id")
             updated = db.execute(
                 "UPDATE invoices SET amount_paid = amount_paid + ?, "
-                "status = CASE WHEN amount_paid + ? >= total THEN 'paid' ELSE 'partial' END, "
+                f"status = CASE WHEN amount_paid + ? + {notes_sql} >= total THEN 'paid' ELSE 'partial' END, "
                 "updated_at = datetime('now') "
-                "WHERE id = ? AND company_id = ? AND status IN ('sent', 'partial') AND amount_paid + ? <= total",
+                "WHERE id = ? AND company_id = ? AND status IN ('sent', 'partial') "
+                f"AND amount_paid + ? + {notes_sql} <= total",
                 (amount, amount, invoice_id, cid, amount),
             )
             if updated.rowcount != 1:
@@ -1355,12 +1418,8 @@ def delete_payment(payment_id: int):
             "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ? AND company_id = ?",
             (invoice["id"], cid),
         ).fetchone()[0]
-        if paid >= invoice["total"]:
-            new_status = "paid"
-        elif paid > 0:
-            new_status = "partial"
-        else:
-            new_status = "sent"
+        credit_notes_total = valid_credit_notes_total(db, cid, invoice["id"])
+        new_status = status_for_net(invoice["total"], paid, credit_notes_total)
         db.execute(
             "UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') "
             "WHERE id = ? AND company_id = ?",

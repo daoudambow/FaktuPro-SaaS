@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Nouvel avoir{% endblock %}
+{% block page_title %}Nouvel avoir{% endblock %}
+{% block page_subtitle %}Correction traçable d'une facture envoyée ou partiellement payée{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-ghost" href="{{ url_for('credit_notes.index') }}">{{ icon('arrow-left', 17) }} Avoirs</a>
+{% endblock %}
+
+{% block content %}
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">Certaines informations sont incomplètes ou invalides. Corrigez les champs signalés ci-dessous.</p>
+</div>
+{% endif %}
+
+{% if invoice_error %}
+<div class="alert alert-error" role="alert">
+  <span class="alert-icon">{{ icon('alert-circle', 18) }}</span>
+  <p class="alert-text">{{ invoice_error }}</p>
+</div>
+{% elif not eligible and not selected_invoice %}
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">Aucune facture éligible à un avoir pour le moment. Seules les factures envoyées ou partiellement payées avec un reste net positif peuvent être corrigées.</p>
+</div>
+{% else %}
+<div class="alert alert-info" role="note">
+  <span class="alert-icon">{{ icon('info', 18) }}</span>
+  <p class="alert-text">Un avoir corrige une facture déjà émise sans modifier son total, ses paiements ni sa numérotation. Le reste net de la facture est recalculé automatiquement.</p>
+</div>
+{% endif %}
+
+{% if selected_invoice %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Facture {{ selected_invoice.number }}</h2>
+      <p class="card-sub">{{ selected_invoice.client_name }} · {{ selected_invoice.issue_date|datefr }} · <span class="badge badge-{{ selected_invoice.status }}">{{ selected_invoice.status|status_label }}</span></p>
+    </div>
+    <a class="link" href="{{ url_for('invoices.detail', invoice_id=selected_invoice.id) }}">Voir la facture</a>
+  </div>
+  <dl class="summary-list">
+    <div><dt>Total TTC</dt><dd>{{ selected_invoice.total|money(selected_invoice.currency_code) }}</dd></div>
+    <div><dt>Déjà payé</dt><dd>{{ selected_invoice.amount_paid|money(selected_invoice.currency_code) }}</dd></div>
+    {% if selected_invoice.credit_notes_total %}<div><dt>Avoirs en vigueur</dt><dd>- {{ selected_invoice.credit_notes_total|money(selected_invoice.currency_code) }}</dd></div>{% endif %}
+    <div class="summary-due"><dt>Reste net</dt><dd>{{ selected_invoice.remaining|money(selected_invoice.currency_code) }}</dd></div>
+  </dl>
+</section>
+{% endif %}
+
+{% if (eligible or selected_invoice) and not invoice_error %}
+{% set cancel_url = (url_for('invoices.detail', invoice_id=selected_invoice.id) ~ '#avoirs') if selected_invoice else url_for('credit_notes.index') %}
+<form method="post" action="{{ url_for('credit_notes.create') }}" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Informations de l'avoir</h2>
+        <p class="card-sub">Le montant ne peut pas dépasser le reste net de la facture.</p>
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field field-full">
+        <label for="invoice_id">Facture à corriger <span class="req">*</span></label>
+        <select class="input select {{ 'input-error' if errors.get('invoice_id') }}" id="invoice_id" name="invoice_id" required>
+          <option value="">— Sélectionner une facture —</option>
+          {% for inv in eligible %}
+          <option value="{{ inv.id }}" {{ 'selected' if form.invoice_id == inv.id|string }}>{{ inv.number }} — {{ inv.client_name }} — reste net {{ inv.remaining|money(inv.currency_code) }}</option>
+          {% endfor %}
+          {% if selected_invoice and form.invoice_id == selected_invoice.id|string and selected_invoice.id not in eligible|map(attribute='id')|list %}
+          <option value="{{ selected_invoice.id }}" selected>{{ selected_invoice.number }} — {{ selected_invoice.client_name }} — reste net {{ selected_invoice.remaining|money(selected_invoice.currency_code) }}</option>
+          {% endif %}
+        </select>
+        {% if errors.get('invoice_id') %}<p class="field-error">{{ errors.get('invoice_id') }}</p>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="amount">Montant de l'avoir{% if selected_invoice %} ({{ code }}){% endif %} <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('amount') }}" type="number" id="amount" name="amount" value="{{ form.amount }}" placeholder="0" required
+          {% if selected_invoice %}
+          min="{{ '1' if decimals == 0 else '0.' ~ ('0' * (decimals - 1)) ~ '1' }}"
+          max="{{ selected_invoice.remaining|amount_input(code) }}"
+          step="{{ '1' if decimals == 0 else '0.' ~ ('0' * (decimals - 1)) ~ '1' }}"
+          inputmode="{{ 'numeric' if decimals == 0 else 'decimal' }}"
+          {% else %}
+          min="0" step="any" inputmode="decimal"
+          {% endif %}>
+        {% if errors.get('amount') %}<p class="field-error">{{ errors.get('amount') }}</p>{% elif selected_invoice %}<p class="hint">Reste net disponible : {{ selected_invoice.remaining|money(code) }}. Devise : {{ code }}.</p>{% else %}<p class="hint">Le montant sera contrôlé dans la devise de la facture sélectionnée.</p>{% endif %}
+      </div>
+
+      <div class="field field-full">
+        <label for="reason">Motif de l'avoir <span class="req">*</span></label>
+        <textarea class="input textarea {{ 'input-error' if errors.get('reason') }}" id="reason" name="reason" rows="4" minlength="3" maxlength="{{ reason_max }}" placeholder="Ex. Remise accordée, erreur de quantité facturée, geste commercial…" required>{{ form.reason }}</textarea>
+        {% if errors.get('reason') %}<p class="field-error">{{ errors.get('reason') }}</p>{% else %}<p class="hint">Motif obligatoire, de 3 à {{ reason_max }} caractères.</p>{% endif %}
+      </div>
+    </div>
+
+    <div class="form-actions form-actions-sticky">
+      <a class="btn btn-ghost" href="{{ cancel_url }}">Annuler</a>
+      <button type="submit" class="btn btn-primary">{{ icon('check-circle', 17) }} Émettre l'avoir</button>
+    </div>
+  </section>
+</form>
+{% elif invoice_error %}
+<div class="form-actions">
+  {% if selected_invoice %}<a class="btn btn-primary" href="{{ url_for('invoices.detail', invoice_id=selected_invoice.id) }}">Retour à la facture</a>{% endif %}
+  <a class="btn btn-ghost" href="{{ url_for('credit_notes.index') }}">Retour aux avoirs</a>
+</div>
+{% endif %}
+{% endblock %}

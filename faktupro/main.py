@@ -6,7 +6,7 @@ from datetime import date
 from flask import Blueprint, Response, abort, g, redirect, render_template, url_for
 
 from .billing import list_plans
-from .currency import base_amount_sql
+from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql
 from .db import get_db
 from .decorators import login_required
 from .utils import active_currency_code, branding_dir, get_settings, today_iso
@@ -33,7 +33,12 @@ def _last_six_months() -> list[tuple[int, int]]:
 def dashboard_financial_stats(db, cid: int, base: str, today: str) -> dict:
     """Indicateurs financiers partagés par le tableau de bord et l'assistant."""
     total_expr = base_amount_sql("i.total", "i.exchange_rate", "i.currency_code", base)
-    paid_expr = base_amount_sql("i.amount_paid", "i.exchange_rate", "i.currency_code", base)
+    net_expr = base_amount_sql(
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
+    )
     pay_expr = base_amount_sql("p.amount", "i.exchange_rate", "i.currency_code", base)
 
     ca_invoiced = int(db.execute(
@@ -48,13 +53,14 @@ def dashboard_financial_stats(db, cid: int, base: str, today: str) -> dict:
         (cid,),
     ).fetchone()[0] or 0)
     outstanding = int(db.execute(
-        f"SELECT COALESCE(SUM({total_expr} - {paid_expr}), 0) FROM invoices i "
+        f"SELECT COALESCE(SUM({net_expr}), 0) FROM invoices i "
         "WHERE i.company_id = ? AND i.status IN ('sent', 'partial')",
         (cid,),
     ).fetchone()[0] or 0)
     overdue = db.execute(
-        f"SELECT COUNT(*) AS nb, COALESCE(SUM({total_expr} - {paid_expr}), 0) AS amount FROM invoices i "
-        "WHERE i.company_id = ? AND i.status IN ('sent', 'partial') AND i.due_date < ? AND i.total > i.amount_paid",
+        f"SELECT COUNT(*) AS nb, COALESCE(SUM({net_expr}), 0) AS amount FROM invoices i "
+        "WHERE i.company_id = ? AND i.status IN ('sent', 'partial') AND i.due_date < ? "
+        f"AND i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL} > 0",
         (cid, today),
     ).fetchone()
     drafts = db.execute("SELECT COUNT(*) FROM invoices WHERE company_id = ? AND status = 'draft'", (cid,)).fetchone()[0]

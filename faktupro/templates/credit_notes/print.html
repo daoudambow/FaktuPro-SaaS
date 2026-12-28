@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Avoir {{ credit_note.number }} — {{ settings.company_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body class="print-body">
+<div class="print-toolbar no-print">
+  <a class="btn btn-ghost" href="{{ url_for('invoices.detail', invoice_id=credit_note.invoice_id) }}#avoirs">← Retour à la facture</a>
+  <div class="print-toolbar-right">
+    <span class="muted small">Astuce : choisissez « Enregistrer au format PDF » dans la boîte d'impression.</span>
+    <button type="button" class="btn btn-primary" data-print>Imprimer / PDF</button>
+  </div>
+</div>
+
+<article class="print-page">
+  {% if credit_note.status == 'cancelled' %}
+  <div class="print-banner print-banner-cancelled">AVOIR ANNULÉ{% if credit_note.cancelled_at %} — annulé le {{ credit_note.cancelled_at|datetimefr }}{% endif %}</div>
+  {% endif %}
+
+  <header class="print-header">
+    <div class="print-company">
+      {% if settings.company_logo %}
+      <img class="print-logo-img" src="{{ url_for('main.branding_logo') }}" alt="Logo {{ settings.company_name }}">
+      {% else %}
+      <div class="print-logo">{{ settings.company_name[:1]|upper }}</div>
+      {% endif %}
+      <div>
+        <h1>{{ settings.company_name }}</h1>
+        {% if settings.company_slogan %}<p class="print-slogan">{{ settings.company_slogan }}</p>{% endif %}
+        {% set legal = [
+          settings.company_legal_form,
+          ('Capital ' ~ settings.company_capital) if settings.company_capital else '',
+          ('NINEA ' ~ settings.company_ninea) if settings.company_ninea else '',
+          ('RCCM ' ~ settings.company_rccm) if settings.company_rccm else ''
+        ]|select|join(' · ') %}
+        {% if legal %}<p>{{ legal }}</p>{% endif %}
+        {% set place = [settings.company_address, settings.company_city, settings.company_country]|select|join(' · ') %}
+        {% if place or settings.company_phone or settings.company_whatsapp %}
+        <p>
+          {% if place %}{{ place }}{% endif %}
+          {% if settings.company_phone %}{% if place %} · {% endif %}Tél. {{ settings.company_phone }}{% endif %}
+          {% if settings.company_whatsapp %}{% if place or settings.company_phone %} · {% endif %}WhatsApp {{ settings.company_whatsapp }}{% endif %}
+        </p>
+        {% endif %}
+        {% if settings.company_email or settings.company_website %}
+        <p>
+          {% if settings.company_email %}{{ settings.company_email }}{% endif %}
+          {% if settings.company_website %}{% if settings.company_email %} · {% endif %}{{ settings.company_website }}{% endif %}
+        </p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="print-doc">
+      <span class="print-doc-type">AVOIR</span>
+      <strong class="print-doc-number">{{ credit_note.number }}</strong>
+      <span class="badge badge-{{ credit_note.status }}">{{ status_labels.get(credit_note.status, credit_note.status) }}</span>
+    </div>
+  </header>
+
+  <section class="print-parties">
+    <div class="print-client">
+      <p class="print-label">Établi pour</p>
+      <p class="print-client-name">{{ credit_note.client_name }}</p>
+      {% if credit_note.client_company %}<p>{{ credit_note.client_company }}</p>{% endif %}
+      {% if credit_note.client_address %}<p>{{ credit_note.client_address }}{% if credit_note.client_city %}, {{ credit_note.client_city }}{% endif %}</p>{% elif credit_note.client_city %}<p>{{ credit_note.client_city }}</p>{% endif %}
+      {% if credit_note.client_phone %}<p>Tél. {{ credit_note.client_phone }}</p>{% endif %}
+      {% if credit_note.client_email %}<p>{{ credit_note.client_email }}</p>{% endif %}
+      {% if credit_note.client_ninea %}<p>NINEA : {{ credit_note.client_ninea }}</p>{% endif %}
+    </div>
+    <div class="print-facts">
+      <p><span>Date de l'avoir</span><strong>{{ credit_note.created_at|datefr }}</strong></p>
+      <p><span>Facture d'origine</span><strong>{{ credit_note.invoice_number }}</strong></p>
+      <p><span>Date de la facture</span><strong>{{ credit_note.invoice_issue_date|datefr }}</strong></p>
+    </div>
+  </section>
+
+  <section class="print-notes">
+    <p class="print-label">Facture corrigée</p>
+    <p>Le présent avoir corrige la facture <strong>{{ credit_note.invoice_number }}</strong> du {{ credit_note.invoice_issue_date|datefr }} d'un montant total de <strong>{{ credit_note.invoice_total|money(credit_note.invoice_currency) }}</strong>.</p>
+  </section>
+
+  <section class="print-notes">
+    <p class="print-label">Motif de l'avoir</p>
+    <p>{{ credit_note.reason }}</p>
+  </section>
+
+  <section class="print-bottom">
+    <div class="print-words">
+      <p class="print-label">Montant en lettres</p>
+      <p class="print-words-value">Arrêté le présent avoir à la somme de <strong>{{ amount_words }}</strong>.</p>
+      {% if credit_note.status == 'cancelled' %}
+      <div class="print-notes">
+        <p class="print-label">Annulation</p>
+        <p>Avoir annulé{% if credit_note.cancelled_at %} le {{ credit_note.cancelled_at|datetimefr }}{% endif %}{% if credit_note.canceller_name %} par {{ credit_note.canceller_name }}{% endif %}.</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <table class="print-totals">
+      <tr><td>Total TTC de la facture d'origine</td><td>{{ credit_note.invoice_total|money(credit_note.invoice_currency) }}</td></tr>
+      <tr class="grand"><td>Montant de l'avoir</td><td>{{ credit_note.amount|money(credit_note.currency_code) }}</td></tr>
+    </table>
+  </section>
+
+  <section class="print-notes">
+    <p>Document de correction rattaché à la facture {{ credit_note.invoice_number }}. Cet avoir ne constitue pas une facture.</p>
+  </section>
+
+  <footer class="print-footer">
+    <p>{{ settings.invoice_footer }}</p>
+    <p class="print-footer-meta">{{ settings.company_name }} · Avoir {{ credit_note.number }} · Facture {{ credit_note.invoice_number }}{% if settings.company_email %} · {{ settings.company_email }}{% endif %}{% if settings.company_phone %} · {{ settings.company_phone }}{% endif %}{% if settings.company_website %} · {{ settings.company_website }}{% endif %}</p>
+  </footer>
+</article>
+</body>
+</html>

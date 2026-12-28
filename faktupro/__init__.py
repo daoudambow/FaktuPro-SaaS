@@ -160,6 +160,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .clients import bp as clients_bp
     from .companies import bp as companies_bp, invite_bp as invitations_bp
     from .credit_approvals import bp as credit_approvals_bp
+    from .credit_notes import bp as credit_notes_bp
     from .expenses import bp as expenses_bp
     from .financial_reports import bp as financial_reports_bp
     from .invoices import bp as invoices_bp, payments_bp, receipts_bp
@@ -188,6 +189,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(stock_bp)
     app.register_blueprint(invoices_bp)
     app.register_blueprint(credit_approvals_bp)
+    app.register_blueprint(credit_notes_bp)
     app.register_blueprint(quotes_bp)
     app.register_blueprint(payments_bp)
     app.register_blueprint(receipts_bp)

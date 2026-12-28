@@ -6,7 +6,7 @@ import json
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 
-from .currency import base_amount_sql, format_money
+from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql, format_money
 from .db import get_db
 from .decorators import admin_required, commercial_write_required, login_required
 from .utils import active_currency_code, clean_text, log_activity
@@ -23,12 +23,17 @@ STATUS_LABELS = {
 
 
 def client_exposure_base(db, cid: int, client_id: int) -> int:
-    """Encours client (devise de base) : somme des restes dus des factures sent/partial."""
+    """Encours client (devise de base) : somme des restes nets des factures sent/partial."""
     base = active_currency_code()
-    expr = base_amount_sql("total - amount_paid", "exchange_rate", "currency_code", base)
+    expr = base_amount_sql(
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
+    )
     row = db.execute(
-        f"SELECT COALESCE(SUM({expr}), 0) FROM invoices "
-        "WHERE company_id = ? AND client_id = ? AND status IN ('sent', 'partial')",
+        f"SELECT COALESCE(SUM({expr}), 0) FROM invoices i "
+        "WHERE i.company_id = ? AND i.client_id = ? AND i.status IN ('sent', 'partial')",
         (cid, client_id),
     ).fetchone()
     return int(row[0] or 0)

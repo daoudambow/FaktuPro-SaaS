@@ -38,6 +38,7 @@ TABLES = [
     "clients",
     "products",
     "invoices",
+    "credit_notes",
     "credit_approvals",
     "stock_movements",
     "invoice_items",

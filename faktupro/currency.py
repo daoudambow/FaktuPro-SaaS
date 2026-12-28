@@ -202,3 +202,15 @@ def base_amount_sql(amount_sql: str, rate_sql: str, code_sql: str, base_code: st
         f"CAST(ROUND(({amount_sql}) * ({rate_sql}) * "
         f"(CASE {code_sql} {case_sql} ELSE 1.0 END)) AS BIGINT)"
     )
+
+
+def valid_credit_notes_sql(invoice_ref: str = "i.id", company_ref: str = "i.company_id") -> str:
+    """Cumul SQL des avoirs en vigueur d'une facture (0 si aucun)."""
+    return (
+        "COALESCE((SELECT SUM(cn.amount) FROM credit_notes cn "
+        f"WHERE cn.invoice_id = {invoice_ref} AND cn.company_id = {company_ref} "
+        "AND cn.status = 'valid'), 0)"
+    )
+
+
+VALID_CREDIT_NOTES_SQL = valid_credit_notes_sql()

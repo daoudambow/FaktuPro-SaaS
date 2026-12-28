@@ -126,6 +126,9 @@
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('credit_approvals.') }}" href="{{ url_for('credit_approvals.index') }}">
         {{ icon('shield') }}<span>Approbations</span>
       </a>
+      <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('credit_notes.') }}" href="{{ url_for('credit_notes.index') }}">
+        {{ icon('journal') }}<span>Avoirs</span>
+      </a>
       <a class="nav-link {{ 'active' if request.endpoint in ('acquisition.ma_page_publique', 'acquisition.qr_svg', 'acquisition.qr_svg_alias') }}" href="{{ url_for('acquisition.ma_page_publique') }}">
         {{ icon('building') }}<span>Ma page publique</span>
       </a>

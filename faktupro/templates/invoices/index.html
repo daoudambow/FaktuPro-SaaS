@@ -49,7 +49,7 @@
       </thead>
       <tbody>
         {% for inv in invoices %}
-        {% set reste = inv.total - inv.amount_paid %}
+        {% set reste = inv.total - inv.amount_paid - inv.credit_notes_total %}
         {% set overdue = inv.status in ('sent', 'partial') and inv.due_date < today_iso and reste > 0 %}
         <tr class="{{ 'row-overdue' if overdue }}">
           <td><a class="link strong nowrap" href="{{ url_for('invoices.detail', invoice_id=inv.id) }}">{{ inv.number }}</a></td>

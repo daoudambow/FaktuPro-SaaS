@@ -85,7 +85,7 @@
               <td class="nowrap">{{ inv.due_date|datefr }}</td>
               <td class="num nowrap">{{ inv.total|money(inv.currency_code) }}</td>
               <td class="num nowrap">
-                {% set reste = inv.total - inv.amount_paid %}
+                {% set reste = inv.total - inv.amount_paid - inv.credit_notes_total %}
                 {% if inv.status in ('sent', 'partial') and reste > 0 %}{{ reste|money(inv.currency_code) }}{% else %}<span class="muted">—</span>{% endif %}
               </td>
               <td>{{ m.status_badge(inv.status) }}</td>

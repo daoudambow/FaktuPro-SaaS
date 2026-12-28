@@ -8,7 +8,7 @@ from datetime import date
 from flask import Blueprint, abort, current_app, g, render_template, request
 
 from .billing import subscription_state
-from .currency import format_money
+from .currency import VALID_CREDIT_NOTES_SQL, format_money
 from .db import get_db
 from .decorators import login_required
 from .emails import send_email
@@ -42,7 +42,8 @@ def _step(late: int):
 def run(db, today: date | None = None) -> int:
     today, sent, allowed = today or date.today(), 0, {}
     rows = db.execute(
-        "SELECT i.id, i.company_id, i.number, i.due_date, i.total, i.amount_paid, i.currency_code, "
+        f"SELECT i.id, i.company_id, i.number, i.due_date, i.total, i.amount_paid, i.currency_code, "
+        f"{VALID_CREDIT_NOTES_SQL} AS credit_notes_total, "
         "c.name AS client_name, c.email, co.name AS company_name, sm.value AS custom_message "
         "FROM invoices i "
         "JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id "
@@ -62,6 +63,13 @@ def run(db, today: date | None = None) -> int:
         step = _step((today - due_date).days)
         if step is None or not allowed[cid]:
             continue
+        remaining_minor = (
+            int(row["total"] or 0)
+            - int(row["amount_paid"] or 0)
+            - int(row["credit_notes_total"] or 0)
+        )
+        if remaining_minor <= 0:
+            continue
         # La ligne est réservée avant l'envoi : deux exécutions ne relancent pas deux fois.
         # Elle n'est marquée envoyée (sent_at) qu'après un envoi SMTP réussi.
         claimed = db.execute(
@@ -72,7 +80,7 @@ def run(db, today: date | None = None) -> int:
         db.commit()
         if claimed != 1:
             continue
-        remaining = format_money(row["total"] - row["amount_paid"], row["currency_code"])
+        remaining = format_money(remaining_minor, row["currency_code"])
         due = due_date.strftime("%d/%m/%Y")
         body = (
             f"Bonjour {row['client_name']},\n\n"

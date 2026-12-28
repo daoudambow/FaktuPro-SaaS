@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_macros.html" as m %}
+{% block title %}Avoirs{% endblock %}
+{% block page_title %}Avoirs{% endblock %}
+{% block page_subtitle %}{{ credit_notes|length }} avoir{{ 's' if credit_notes|length != 1 }} émis{{ 's' if credit_notes|length != 1 }}{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn btn-primary" href="{{ url_for('credit_notes.create') }}">{{ icon('plus', 17) }} Nouvel avoir</a>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Avoirs de correction</h2>
+      <p class="card-sub">Corrections traçables des factures émises — espace administrateur</p>
+    </div>
+  </div>
+  {% if credit_notes %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Numéro</th>
+          <th>Facture</th>
+          <th>Client</th>
+          <th>Émis le</th>
+          <th class="num">Montant</th>
+          <th>Motif</th>
+          <th>Statut</th>
+          <th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for cn in credit_notes %}
+        <tr>
+          <td class="nowrap strong">{{ cn.number }}</td>
+          <td class="nowrap">
+            {% if cn.invoice_number %}<a class="link" href="{{ url_for('invoices.detail', invoice_id=cn.invoice_id) }}">{{ cn.invoice_number }}</a>{% else %}—{% endif %}
+          </td>
+          <td>{{ cn.client_name or '—' }}</td>
+          <td class="nowrap">{{ cn.created_at|datefr }}</td>
+          <td class="num nowrap strong">{{ cn.amount|money(cn.currency_code) }}</td>
+          <td>{{ cn.reason }}</td>
+          <td><span class="badge badge-{{ cn.status }}">{{ status_labels.get(cn.status, cn.status) }}</span></td>
+          <td class="actions-col">
+            <div class="row-actions">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('credit_notes.print_view', credit_note_id=cn.id) }}" target="_blank" rel="noopener">{{ icon('print', 15) }} Imprimer</a>
+              {% if cn.status == 'valid' %}
+              <form method="post" action="{{ url_for('credit_notes.cancel', credit_note_id=cn.id) }}" data-confirm="Annuler l'avoir {{ cn.number }} de {{ cn.amount|money(cn.currency_code) }} ? Le reste de la facture sera recalculé." data-confirm-variant="danger" data-confirm-ok="Annuler l'avoir">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-danger-ghost btn-sm">{{ icon('ban', 15) }} Annuler</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty_state("Aucun avoir émis", "Créez un avoir pour corriger une facture envoyée ou partiellement payée.") }}
+  {% endif %}
+</section>
+{% endblock %}

@@ -6,7 +6,7 @@ import math
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 
 from .billing import quota_problem
-from .currency import base_amount_sql
+from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql
 from .db import get_db
 from .decorators import admin_required, commercial_write_required, login_required
 from .utils import (
@@ -65,7 +65,12 @@ def index():
     total = db.execute(f"SELECT COUNT(*) FROM clients c {where}", params).fetchone()[0]
     pages = max(1, math.ceil(total / PER_PAGE))
     page = min(page, pages)
-    due_expr = base_amount_sql("i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base)
+    due_expr = base_amount_sql(
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
+    )
     rows = db.execute(
         f"""
         SELECT c.*,
@@ -123,12 +128,18 @@ def detail(client_id: int):
     if not client:
         abort(404)
     invoices = db.execute(
-        "SELECT id, number, status, issue_date, due_date, total, amount_paid, currency_code "
-        "FROM invoices WHERE company_id = ? AND client_id = ? ORDER BY id DESC LIMIT 30",
+        "SELECT i.id, i.number, i.status, i.issue_date, i.due_date, i.total, i.amount_paid, "
+        f"i.currency_code, {VALID_CREDIT_NOTES_SQL} AS credit_notes_total "
+        "FROM invoices i WHERE i.company_id = ? AND i.client_id = ? ORDER BY i.id DESC LIMIT 30",
         (cid, client_id),
     ).fetchall()
     inv_expr = base_amount_sql("i.total", "i.exchange_rate", "i.currency_code", base)
-    due_expr = base_amount_sql("i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base)
+    due_expr = base_amount_sql(
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
+    )
     stats = db.execute(
         f"SELECT COALESCE(SUM(CASE WHEN i.status IN ('sent', 'partial', 'paid') THEN {inv_expr} ELSE 0 END), 0) AS invoiced, "
         f"COALESCE(SUM(CASE WHEN i.status IN ('sent', 'partial') THEN {due_expr} ELSE 0 END), 0) AS due "

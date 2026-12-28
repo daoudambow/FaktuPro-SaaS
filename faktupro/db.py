@@ -19,7 +19,7 @@ SCHEMA_POSTGRES_PATH = Path(__file__).with_name("schema_postgres.sql")
 PG_TABLES_WITH_ID = {
     "users", "companies", "memberships", "subscriptions", "billing_transactions",
     "clients", "products", "invoices", "invoice_items", "payments", "activity_log",
-    "quotes", "quote_items", "expenses", "credit_approvals", "stock_movements",
+    "quotes", "quote_items", "expenses", "credit_notes", "credit_approvals", "stock_movements",
     "suppliers", "supplier_invoices", "supplier_payments",
     "public_profiles", "quote_requests",
     "auth_tokens", "invitations", "login_attempts", "email_outbox", "user_sessions",
@@ -673,6 +673,39 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS credit_notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                invoice_id INTEGER NOT NULL,
+                number TEXT NOT NULL,
+                amount INTEGER NOT NULL CHECK (amount > 0),
+                currency_code TEXT NOT NULL DEFAULT 'XOF',
+                exchange_rate REAL NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'valid'
+                    CHECK (status IN ('valid', 'cancelled')),
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                cancelled_by INTEGER,
+                cancelled_at TEXT,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_notes_company_number "
+            "ON credit_notes(company_id, number)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_credit_notes_company_invoice "
+            "ON credit_notes(company_id, invoice_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_credit_notes_company "
+            "ON credit_notes(company_id)"
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS stock_movements (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -974,6 +1007,39 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice "
         "ON credit_approvals(invoice_id)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS credit_notes (
+            id BIGSERIAL PRIMARY KEY,
+            company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            invoice_id BIGINT NOT NULL,
+            number TEXT NOT NULL,
+            amount BIGINT NOT NULL CHECK (amount > 0),
+            currency_code TEXT NOT NULL DEFAULT 'XOF',
+            exchange_rate DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'valid'
+                CHECK (status IN ('valid', 'cancelled')),
+            created_by BIGINT,
+            created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+            cancelled_by BIGINT,
+            cancelled_at TEXT,
+            updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+        )
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_notes_company_number "
+        "ON credit_notes(company_id, number)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_credit_notes_company_invoice "
+        "ON credit_notes(company_id, invoice_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_credit_notes_company "
+        "ON credit_notes(company_id)"
     )
     conn.execute(
         """

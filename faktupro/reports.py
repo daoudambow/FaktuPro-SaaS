@@ -8,7 +8,7 @@ from datetime import date
 from flask import Blueprint, Response, abort, flash, g, redirect, render_template, url_for
 
 from .billing import quota_problem
-from .currency import base_amount_sql
+from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql
 from .db import get_db
 from .decorators import commercial_write_required
 from .main import _MONTHS_FR, _last_six_months
@@ -35,7 +35,12 @@ def index():
     total_expr = base_amount_sql("i.total", "i.exchange_rate", "i.currency_code", base)
     line_expr = base_amount_sql("ii.line_total", "i.exchange_rate", "i.currency_code", base)
     pay_expr = base_amount_sql("p.amount", "i.exchange_rate", "i.currency_code", base)
-    due_expr = base_amount_sql("i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base)
+    due_expr = base_amount_sql(
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
+    )
 
     months = _last_six_months()
     start_iso = f"{months[0][0]:04d}-{months[0][1]:02d}-01"
@@ -141,8 +146,9 @@ def export_invoices():
         flash(problem, "error")
         return redirect(url_for("reports.index"))
     rows = db.execute(
-        """
-        SELECT i.*, c.name AS client_name, c.company AS client_company, u.name AS creator_name
+        f"""
+        SELECT i.*, c.name AS client_name, c.company AS client_company, u.name AS creator_name,
+               {VALID_CREDIT_NOTES_SQL} AS credit_notes_total
         FROM invoices i
         JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
         LEFT JOIN users u ON u.id = i.created_by
@@ -172,7 +178,7 @@ def export_invoices():
             row["tax_amount"],
             row["total"],
             row["amount_paid"],
-            max(0, row["total"] - row["amount_paid"]),
+            max(0, row["total"] - row["amount_paid"] - row["credit_notes_total"]),
             _csv_safe(row["creator_name"] or ""),
             _csv_safe(row["currency_code"] or ""),
         ])

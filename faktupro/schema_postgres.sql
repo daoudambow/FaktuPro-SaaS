@@ -431,6 +431,31 @@ CREATE INDEX IF NOT EXISTS idx_credit_approvals_company_status
 CREATE INDEX IF NOT EXISTS idx_credit_approvals_invoice
     ON credit_approvals(invoice_id);
 
+CREATE TABLE IF NOT EXISTS credit_notes (
+    id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    invoice_id BIGINT NOT NULL,
+    number TEXT NOT NULL,
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    currency_code TEXT NOT NULL DEFAULT 'XOF',
+    exchange_rate DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'valid'
+        CHECK (status IN ('valid', 'cancelled')),
+    created_by BIGINT,
+    created_at TEXT NOT NULL DEFAULT (faktupro_utc_now()),
+    cancelled_by BIGINT,
+    cancelled_at TEXT,
+    updated_at TEXT NOT NULL DEFAULT (faktupro_utc_now())
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_notes_company_number
+    ON credit_notes(company_id, number);
+CREATE INDEX IF NOT EXISTS idx_credit_notes_company_invoice
+    ON credit_notes(company_id, invoice_id);
+CREATE INDEX IF NOT EXISTS idx_credit_notes_company
+    ON credit_notes(company_id);
+
 CREATE TABLE IF NOT EXISTS stock_movements (
     id BIGSERIAL PRIMARY KEY,
     company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

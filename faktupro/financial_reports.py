@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from flask import Blueprint, g, render_template
 
-from .currency import base_amount_sql
+from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql
 from .db import get_db
 from .decorators import admin_required, login_required
 from .utils import active_currency_code, today_iso
@@ -50,7 +50,10 @@ def aging_balance():
     base = active_currency_code()
     today = date.today()
     remaining_expr = base_amount_sql(
-        "i.total - i.amount_paid", "i.exchange_rate", "i.currency_code", base
+        f"i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL}",
+        "i.exchange_rate",
+        "i.currency_code",
+        base,
     )
     rows = db.execute(
         f"""
@@ -59,7 +62,8 @@ def aging_balance():
                c.id AS client_id, c.name AS client_name, c.company AS client_company
         FROM invoices i
         JOIN clients c ON c.id = i.client_id AND c.company_id = i.company_id
-        WHERE i.company_id = ? AND i.status IN ('sent', 'partial') AND i.total > i.amount_paid
+        WHERE i.company_id = ? AND i.status IN ('sent', 'partial')
+          AND i.total - i.amount_paid - {VALID_CREDIT_NOTES_SQL} > 0
         ORDER BY i.due_date ASC, i.id ASC
         """,
         (cid,),
