@@ -28,6 +28,7 @@ from .security import (
     unseal_secret,
     verify_totp_step,
 )
+from .security_alerts import notify_login_security_alert
 from .tenancy import active_company_for_user, create_company_for_user
 from .tokens import consume_auth_token, create_auth_token, find_auth_token, invalidate_auth_tokens
 from .utils import (
@@ -298,6 +299,7 @@ def login():
         ip_key = f"login-ip:{client_ip()}"
         mail_key = f"login-mail:{email}"
         if _login_attempt_count(db, ip_key) >= 15 or (email and _login_attempt_count(db, mail_key) >= 6):
+            notify_login_security_alert("login_lockout", email, {"ip": client_ip()})
             flash("Trop de tentatives de connexion. Réessayez dans quelques minutes.", "error")
             return render_template("auth/login.html", email=email, next_url=next_param), 429
 
@@ -365,6 +367,7 @@ def login_2fa():
         ip_key = f"2fa-ip:{client_ip()}"
         user_key = f"2fa-user:{user['id']}"
         if _login_attempt_count(db, ip_key) >= 15 or _login_attempt_count(db, user_key) >= 6:
+            notify_login_security_alert("login_lockout", user["email"], {"ip": client_ip()})
             flash("Trop de tentatives de vérification. Réessayez dans quelques minutes.", "error")
             return render_template("auth/login_2fa.html", email=user["email"]), 429
 

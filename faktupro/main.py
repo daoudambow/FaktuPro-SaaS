@@ -8,7 +8,7 @@ from flask import Blueprint, Response, abort, g, redirect, render_template, url_
 from .billing import list_plans
 from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql
 from .db import get_db
-from .decorators import login_required
+from .decorators import admin_required, login_required
 from .utils import active_currency_code, branding_dir, get_settings, today_iso
 
 bp = Blueprint("main", __name__)
@@ -155,6 +155,32 @@ def legal_privacy():
 @bp.get("/dpa")
 def legal_dpa():
     return render_template("legal/dpa.html")
+
+
+@bp.get("/securite-entreprise")
+@login_required
+@admin_required
+def securite_entreprise():
+    """Journal simplifié des tentatives de connexion des membres actifs de l'entreprise."""
+    db = get_db()
+    cid = g.company["id"]
+    attempts = db.execute(
+        """
+        SELECT la.id, la.attempted_at, u.email AS email
+        FROM login_attempts la
+        JOIN users u
+          ON LOWER(la.scope_key) = 'login-mail:' || LOWER(u.email)
+        JOIN memberships m
+          ON m.user_id = u.id
+         AND m.company_id = ?
+         AND m.is_active = 1
+        WHERE u.is_active = 1
+        ORDER BY la.attempted_at DESC, la.id DESC
+        LIMIT 50
+        """,
+        (cid,),
+    ).fetchall()
+    return render_template("admin/security.html", attempts=attempts)
 
 
 @bp.get("/branding/logo")

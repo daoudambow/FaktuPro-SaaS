@@ -117,6 +117,9 @@
       <a class="nav-link {{ 'active' if request.endpoint == 'admin.journal' }}" href="{{ url_for('admin.journal') }}">
         {{ icon('journal') }}<span>Journal d'activité</span>
       </a>
+      <a class="nav-link {{ 'active' if request.endpoint == 'main.securite_entreprise' }}" href="{{ url_for('main.securite_entreprise') }}">
+        {{ icon('shield') }}<span>Sécurité</span>
+      </a>
       <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('expenses.') }}" href="{{ url_for('expenses.index') }}">
         {{ icon('wallet') }}<span>Dépenses</span>
       </a>
