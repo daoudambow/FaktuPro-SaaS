@@ -14,6 +14,7 @@ import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 os.environ["DATABASE_URL"] = ""
 os.environ["FAKTUPRO_TEST_DATABASE_URL"] = ""
@@ -1031,6 +1032,7 @@ class AcquisitionTests(unittest.TestCase):
         resp = anon.get("/annuaire")
         self.assertEqual(resp.status_code, 200)
         directory = body(resp)
+        self.assertIn('class="pv-grid pv-grid-3"', directory)
         self.assertIn("Entreprise Alpha", directory)
         self.assertIn("Entreprise Beta", directory)
         self.assertIn("Societe 01", directory)
@@ -3160,7 +3162,7 @@ class AcquisitionTests(unittest.TestCase):
         self.assertIn('class="pv-hero"', page)
         self.assertIn('class="pv-card pv-section"', page)
         self.assertIn('class="pv-grid pv-grid-2 pv-extra-grid"', page)
-        self.assertIn('class="pv-grid pv-grid-3"', page)
+        self.assertIn('class="pv-grid pv-grid-2 pv-catalog-grid"', page)
         self.assertIn('class="pv-brand-badge" aria-hidden="true">EA</span>', page)
         for expected in (
             "Entreprise Alpha",
@@ -3181,7 +3183,7 @@ class AcquisitionTests(unittest.TestCase):
             "Produit Public Alpha",
             ">Produit<",
             "Prix sur demande",
-            "Demandez un devis pour confirmer disponibilités et conditions.",
+            "Prix indicatif hors options. Contactez-nous pour les détails et les disponibilités.",
         ):
             self.assertIn(expected, page)
         self.assertNotIn(format_money(1500, "XOF"), page)
@@ -3395,6 +3397,113 @@ class AcquisitionTests(unittest.TestCase):
         dashboard_page = body(home)
         self.assertIn("css/app.css", dashboard_page)
         self.assertIn('href="/demandes-devis"', dashboard_page)
+
+
+    # ------------------------------------------------------------------
+    # 16. Vitrine riche : cartes d'offres libres WhatsApp et boutons
+    # ------------------------------------------------------------------
+    def test_public_showcase_whatsapp_offer_cards_and_contact_buttons(self):
+        slug = "alpha-whatsapp"
+        extra_lines = ("Installation réseau", "Dépannage informatique")
+        self._configure_profile(
+            self.company_a,
+            slug,
+            selected_products=(self.prod_a_public1,),
+            public_extra_items="\n".join(extra_lines),
+        )
+        anon = self.app.test_client()
+        resp = anon.get(f"/entreprise/{slug}")
+        self.assertEqual(resp.status_code, 200)
+        page = body(resp)
+
+        self.assertIn("Offre de l'entreprise", page)
+        wa_links = re.findall(r'href="(https://wa\.me/[^"]+)"', page)
+        self.assertGreaterEqual(len(wa_links), 4)
+        decoded_texts = []
+        for link in wa_links:
+            parsed = urlparse(link)
+            self.assertEqual(parsed.scheme, "https")
+            self.assertEqual(parsed.netloc, "wa.me")
+            self.assertTrue(parsed.path.startswith("/221770000000"))
+            texts = parse_qs(parsed.query).get("text", [])
+            if texts:
+                decoded_texts.append(texts[0])
+        for line in extra_lines:
+            self.assertTrue(
+                any(line in text for text in decoded_texts),
+                f"Texte WhatsApp manquant pour l'offre libre : {line}",
+            )
+        self.assertTrue(
+            any(
+                "Bonjour, je cherche un produit qui ne figure pas sur votre liste publique :"
+                in text
+                for text in decoded_texts
+            )
+        )
+
+        for label in (
+            "Demander sur WhatsApp",
+            "Commande WhatsApp directe",
+            "Décrire mon besoin sur mesure",
+            "Discuter sur WhatsApp",
+            "Appeler maintenant",
+            "Envoyer un e-mail",
+            "Visiter notre site internet",
+        ):
+            self.assertIn(label, page)
+        self.assertIn('href="tel:+221770000000"', page)
+        self.assertIn('href="mailto:contact@entreprise.test"', page)
+        self.assertIn(
+            '<a class="pv-btn pv-btn-outline pv-btn-block" '
+            'href="https://www.entreprise.test" target="_blank" '
+            'rel="noopener noreferrer">Visiter notre site internet</a>',
+            page,
+        )
+
+    # ------------------------------------------------------------------
+    # 17. Prix affichés, WhatsApp produit, coût/stock absents, demandes fermées
+    # ------------------------------------------------------------------
+    def test_public_showcase_show_prices_catalog_whatsapp_and_disabled_requests(self):
+        slug = "alpha-prix"
+        self._configure_profile(
+            self.company_a,
+            slug,
+            selected_products=(self.prod_a_public1,),
+            show_prices=1,
+            accept_requests=1,
+        )
+        anon = self.app.test_client()
+        page = body(anon.get(f"/entreprise/{slug}"))
+        price_display = format_money(1500, "XOF")
+        self.assertIn("Produit Public Alpha", page)
+        self.assertIn(price_display, page)
+        product_messages = []
+        for link in re.findall(r'href="(https://wa\.me/[^"]+)"', page):
+            parsed = urlparse(link)
+            for text in parse_qs(parsed.query).get("text", []):
+                if "Produit Public Alpha" in text:
+                    product_messages.append(text)
+        self.assertTrue(product_messages)
+        for message in product_messages:
+            self.assertIn("Produit Public Alpha", message)
+            self.assertIn(price_display, message)
+        self.assertNotIn("Coût", page)
+        self.assertNotIn("Prix d'achat", page)
+        self.assertNotIn("stock", page.lower())
+
+        self.execute(
+            "UPDATE public_profiles SET accept_requests = 0 WHERE company_id = ?",
+            (self.company_a,),
+        )
+        disabled_page = body(anon.get(f"/entreprise/{slug}"))
+        self.assertIn("Demandes en ligne indisponibles", disabled_page)
+        self.assertNotIn(f'action="/entreprise/{slug}/demande"', disabled_page)
+        self.assertNotIn('action="/entreprise/', disabled_page)
+        self.assertNotIn('method="post"', disabled_page)
+        self.assertNotIn("#demander-devis", disabled_page)
+        self.assertNotIn('name="message"', disabled_page)
+        self.assertIn('href="#contact"', disabled_page)
+        self.assertIn("https://wa.me/221770000000", disabled_page)
 
 
 if __name__ == "__main__":

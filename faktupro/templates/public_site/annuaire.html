@@ -6,12 +6,20 @@
 
 {% block public_content %}
 <section class="pv-hero pv-hero-compact">
-  <span class="pv-pill">Annuaire</span>
+  <span class="pv-pill">Annuaire Reglano</span>
   <h1>Trouvez une entreprise et demandez un devis</h1>
   <p class="pv-hero-lead">Des entreprises publiant leurs produits, services et coordonnées pour répondre à vos besoins.</p>
+  <div class="pv-hero-actions">
+    <a class="pv-btn pv-btn-hero-primary" href="#resultats">Voir les entreprises</a>
+    <a class="pv-btn pv-btn-hero-outline" href="#recherche">Rechercher une activité</a>
+  </div>
 </section>
 
-<section class="pv-card pv-section pv-search-card">
+<section class="pv-card pv-section pv-search-card" id="recherche">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Recherche</span>
+    <h2>Que recherchez-vous ?</h2>
+  </div>
   <form class="pv-search-form" method="get" action="{{ url_for('acquisition.annuaire') }}" role="search">
     <div class="field">
       <label for="annuaire-q">Recherche</label>
@@ -28,15 +36,16 @@
     </div>
     <div class="pv-search-actions">
       <button class="pv-btn pv-btn-primary" type="submit">{{ icon('search', 17) }} Rechercher</button>
-      {% if q or sector %}<a class="pv-btn pv-btn-ghost" href="{{ url_for('acquisition.annuaire') }}">Réinitialiser</a>{% endif %}
+      {% if q or sector %}<a class="pv-btn pv-btn-outline" href="{{ url_for('acquisition.annuaire') }}">Réinitialiser</a>{% endif %}
     </div>
   </form>
 </section>
 
-<section class="pv-card pv-section">
+<section class="pv-card pv-section" id="resultats">
   <div class="pv-section-head">
     <span class="pv-eyebrow">Résultats</span>
     <h2>{{ total }} entreprise{{ 's' if total != 1 }} trouvée{{ 's' if total != 1 }}</h2>
+    <p class="pv-section-sub">Ouvrez la page publique d'une entreprise pour découvrir ses offres et la contacter directement.</p>
   </div>
   {% if profiles %}
   <div class="pv-grid pv-grid-3">
@@ -50,7 +59,7 @@
       {% if p.headline %}<p class="pv-directory-lead">{{ p.headline }}</p>{% endif %}
       {% if p.description %}<p class="pv-directory-text">{{ p.description|truncate(150, true, '…') }}</p>{% endif %}
       <div class="pv-directory-foot">
-        <a class="pv-btn pv-btn-secondary pv-btn-sm" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ icon('eye', 15) }} Voir la page</a>
+        <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ icon('eye', 15) }} Voir la page</a>
       </div>
     </article>
     {% endfor %}

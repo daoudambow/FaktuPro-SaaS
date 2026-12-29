@@ -2,6 +2,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}Demande envoyée — {{ profile.company_name }}{% endblock %}
 {% block meta_description %}Votre demande de devis a bien été envoyée à {{ profile.company_name }}.{% endblock %}
+{% block footer_brand %}Page publique de {{ profile.company_name }} • Propulsé par <strong>Reglano</strong>{% endblock %}
 
 {% block public_content %}
 <section class="pv-card pv-section pv-thanks">
@@ -9,9 +10,33 @@
   <span class="pv-eyebrow">Demande enregistrée</span>
   <h1>Merci, votre demande a bien été envoyée.</h1>
   <p>{{ profile.company_name }} a reçu votre demande et vous contactera prochainement.</p>
-  <div class="pv-hero-actions">
-    <a class="pv-btn pv-btn-primary" href="{{ url_for('acquisition.public_profile', slug=profile.slug) }}">Retour à la page de l'entreprise</a>
-    <a class="pv-btn pv-btn-secondary" href="{{ url_for('acquisition.annuaire') }}">Voir l'annuaire</a>
+  <div class="pv-hero-actions pv-actions-center">
+    <a class="pv-btn pv-btn-primary pv-btn-lg" href="{{ url_for('acquisition.public_profile', slug=profile.slug) }}">Retour à la page de l'entreprise</a>
+    <a class="pv-btn pv-btn-outline pv-btn-lg" href="{{ url_for('acquisition.annuaire') }}">Voir l'annuaire</a>
+  </div>
+</section>
+
+<section class="pv-card pv-section pv-thanks-next">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Et ensuite ?</span>
+    <h2>Le suivi de votre demande</h2>
+  </div>
+  <div class="pv-thanks-steps">
+    <div class="pv-thanks-step">
+      <span class="pv-step-num">1</span>
+      <h3>Demande transmise</h3>
+      <p>{{ profile.company_name }} reçoit votre message et les produits éventuellement sélectionnés.</p>
+    </div>
+    <div class="pv-thanks-step">
+      <span class="pv-step-num">2</span>
+      <h3>Échange personnalisé</h3>
+      <p>L'entreprise vous recontacte par e-mail ou téléphone pour préciser votre besoin.</p>
+    </div>
+    <div class="pv-thanks-step">
+      <span class="pv-step-num">3</span>
+      <h3>Devis sur mesure</h3>
+      <p>Vous recevez une proposition adaptée aux produits ou services demandés.</p>
+    </div>
   </div>
 </section>
 {% endblock %}

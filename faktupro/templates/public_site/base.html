@@ -16,7 +16,7 @@
   <header class="pv-globalbar">
     <a class="pv-globalbrand" href="{{ url_for('main.index') }}">Reglano</a>
     <nav class="pv-globalnav" aria-label="Navigation publique">
-      <a href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
+      <a class="pv-globalnav-link" href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
       {% if g.user %}
       {% if g.company %}
       <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('main.dashboard') }}">Mon espace</a>
@@ -26,7 +26,7 @@
       <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('companies.index') }}">Mes entreprises</a>
       {% endif %}
       {% else %}
-      <a href="{{ url_for('auth.login') }}">Connexion</a>
+      <a class="pv-globalnav-link" href="{{ url_for('auth.login') }}">Connexion</a>
       <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('auth.register') }}">Essai gratuit</a>
       {% endif %}
     </nav>
@@ -38,7 +38,7 @@
   </main>
   <footer class="pv-footer">
     <div class="pv-footer-inner">
-      <span>Propulsé par <strong>Reglano</strong></span>
+      <span>{% block footer_brand %}Propulsé par <strong>Reglano</strong>{% endblock %}</span>
       <div class="pv-footer-links">
         <a href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
         <a href="{{ url_for('main.legal_privacy') }}">Politique de confidentialité</a>

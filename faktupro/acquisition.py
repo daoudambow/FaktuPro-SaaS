@@ -20,13 +20,14 @@ from flask import (
     url_for,
 )
 
-from .currency import amount_input_value, currency_decimals
+from .currency import amount_input_value, currency_decimals, format_money
 from .db import get_db
 from .decorators import admin_required, commercial_write_required, login_required
 from .emails import app_base_url, send_email
 from .quotes import create_draft_quote
 from .utils import (
     active_currency_code,
+    build_whatsapp_url,
     clean_line,
     clean_text,
     client_ip,
@@ -219,6 +220,18 @@ def _public_meta_description(profile) -> str:
     return clean_line(_profile_value(profile, "company_name"), 160)
 
 
+def _public_intro_text(profile) -> str:
+    text = re.sub(r"\s+", " ", str(_profile_value(profile, "description"))).strip()
+    if len(text) > 220:
+        text = text[:220].rstrip() + "…"
+    if text:
+        return text
+    return (
+        "Découvrez les offres, les services et les coordonnées de l'entreprise, "
+        "puis demandez votre devis personnalisé en quelques clics."
+    )
+
+
 def _public_profile_exists(db, cid: int):
     return db.execute(
         "SELECT * FROM public_profiles WHERE company_id = ?", (cid,)
@@ -395,6 +408,60 @@ def _public_products(db, cid: int):
         """,
         (cid,),
     ).fetchall()
+
+
+def _build_public_offer_cards(profile, products):
+    """Prépare les cartes d'offres et leurs liens WhatsApp pré-remplis (GET public)."""
+    whatsapp_raw = _profile_value(profile, "whatsapp")
+    whatsapp_digits = normalize_whatsapp_phone(whatsapp_raw)
+    show_prices = bool(int(_profile_value(profile, "show_prices", 0) or 0))
+    currency_code = _profile_value(profile, "company_currency") or active_currency_code()
+
+    extra_offer_cards: list[dict] = []
+    for line in _split_extra_items(_profile_value(profile, "public_extra_items")):
+        whatsapp_url = ""
+        if whatsapp_digits:
+            whatsapp_url = build_whatsapp_url(
+                whatsapp_raw,
+                (
+                    "Bonjour, je suis intéressé(e) par votre offre : "
+                    f"{line}. Pouvez-vous me communiquer vos conditions et tarifs ?"
+                ),
+            )
+        extra_offer_cards.append({"text": line, "whatsapp_url": whatsapp_url})
+
+    catalog_offer_cards: list[dict] = []
+    for raw_product in products:
+        product = dict(raw_product)
+        name = clean_line(product.get("name"), 240)
+        price_value = product.get("price")
+        price_display = format_money(price_value, currency_code)
+        whatsapp_url = ""
+        if whatsapp_digits:
+            if show_prices:
+                message = (
+                    f"Bonjour, je souhaite recevoir un devis pour : {name} "
+                    f"({price_display}). Merci !"
+                )
+            else:
+                message = (
+                    f"Bonjour, je souhaite recevoir un devis pour : {name}. Merci !"
+                )
+            whatsapp_url = build_whatsapp_url(whatsapp_raw, message)
+        catalog_offer_cards.append(
+            {
+                "id": product.get("id"),
+                "name": name,
+                "description": product.get("description") or "",
+                "category": product.get("category") or "",
+                "unit": product.get("unit") or "",
+                "price": price_value,
+                "price_display": price_display,
+                "is_service": bool(int(product.get("is_service") or 0)),
+                "whatsapp_url": whatsapp_url,
+            }
+        )
+    return extra_offer_cards, catalog_offer_cards
 
 
 def _parse_requested_items(raw) -> list[dict]:
@@ -788,11 +855,25 @@ def annuaire():
 
 def _render_public_profile(profile, products, *, data=None, errors=None, source="web", status=200):
     sector_label = SECTORS.get(profile["sector"], "")
-    whatsapp_digits = normalize_whatsapp_phone(profile["whatsapp"])
+    whatsapp_raw = _profile_value(profile, "whatsapp")
+    whatsapp_digits = normalize_whatsapp_phone(whatsapp_raw)
     company_initials = _company_initials(profile["company_name"])
     extra_items = _split_extra_items(_profile_value(profile, "public_extra_items"))
+    extra_offer_cards, catalog_offer_cards = _build_public_offer_cards(profile, products)
     phone_tel = _phone_tel_href(_profile_value(profile, "phone"))
     meta_description = _public_meta_description(profile)
+    intro_text = _public_intro_text(profile)
+    website = str(_profile_value(profile, "website") or "")
+    website_url = website if re.match(r"^https?://", website, re.I) else ""
+    if whatsapp_digits:
+        whatsapp_url = f"https://wa.me/{whatsapp_digits}"
+        custom_whatsapp_url = build_whatsapp_url(
+            whatsapp_raw,
+            "Bonjour, je cherche un produit qui ne figure pas sur votre liste publique : ",
+        )
+    else:
+        whatsapp_url = ""
+        custom_whatsapp_url = ""
     response = render_template(
         "public_site/company.html",
         profile=profile,
@@ -801,7 +882,13 @@ def _render_public_profile(profile, products, *, data=None, errors=None, source=
         whatsapp_digits=whatsapp_digits,
         company_initials=company_initials,
         extra_items=extra_items,
+        extra_offer_cards=extra_offer_cards,
+        catalog_offer_cards=catalog_offer_cards,
+        whatsapp_url=whatsapp_url,
+        custom_whatsapp_url=custom_whatsapp_url,
         phone_tel=phone_tel,
+        website_url=website_url,
+        intro_text=intro_text,
         meta_description=meta_description,
         data=data or _client_form_defaults(),
         errors=errors or {},
