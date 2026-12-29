@@ -1,4 +1,4 @@
-"""Alertes de sécurité par e-mail pour les tentatives de connexion bloquées."""
+"""Alertes de sécurité par e-mail (tentatives de connexion bloquées)."""
 from __future__ import annotations
 
 import threading
@@ -6,102 +6,98 @@ import time
 from datetime import datetime
 
 from .emails import app_base_url, send_email
-from .utils import clean_line, is_valid_email
+from .utils import clean_line
 
-ALERT_KINDS = ("login_lockout", "login_suspicious")
-ALERT_SUBJECT = "Alerte de sécurité Reglano : tentative de connexion bloquée sur votre compte"
+LOGIN_LOCKOUT_SUBJECT = "Sécurité Reglano : plusieurs tentatives de connexion ont été bloquées"
 
-_COOLDOWN_SECONDS = 3600
-_CACHE_TTL_SECONDS = 24 * 3600
+_ALERT_COOLDOWN_SECONDS = 3600
+_ALERT_CACHE_TTL_SECONDS = 24 * 3600
 
-_last_alert_times: dict[tuple[str, str], float] = {}
-_alert_lock = threading.Lock()
+_recent_alerts: dict[str, float] = {}
+_recent_alerts_lock = threading.Lock()
 
 
 def _reset_alert_cache_for_tests() -> None:
     """Vide le cache anti-spam en mémoire (usage réservé aux tests)."""
-    with _alert_lock:
-        _last_alert_times.clear()
+    with _recent_alerts_lock:
+        _recent_alerts.clear()
 
 
-def _build_alert_body(email: str, context_info: dict | None) -> str:
-    now = time.time()
-    event_time = datetime.fromtimestamp(now).strftime("%d/%m/%Y à %H:%M")
-    ip = ""
-    if isinstance(context_info, dict):
-        raw_ip = context_info.get("ip") or context_info.get("ip_address") or ""
-        if raw_ip:
-            ip = clean_line(raw_ip, 64)
-    login_url = app_base_url().rstrip("/") + "/login"
+def send_security_alert_email(
+    app,
+    to_email: str,
+    subject: str,
+    body_text: str,
+    alert_key: str,
+) -> bool:
+    """Envoie une alerte de sécurité au compte ciblé, au plus une fois par heure."""
+    try:
+        recipient = str(to_email or "").strip()
+        if not recipient or "@" not in recipient or len(recipient) > 254:
+            return False
+        if "\r" in recipient or "\n" in recipient:
+            return False
+
+        key = str(alert_key or "").strip()
+        if not key:
+            return False
+
+        now = time.time()
+        with _recent_alerts_lock:
+            stale_keys = [
+                cache_key
+                for cache_key, timestamp in _recent_alerts.items()
+                if now - timestamp > _ALERT_CACHE_TTL_SECONDS
+            ]
+            for cache_key in stale_keys:
+                _recent_alerts.pop(cache_key, None)
+            last = _recent_alerts.get(key)
+            if last is not None and (now - last) < _ALERT_COOLDOWN_SECONDS:
+                return False
+            _recent_alerts[key] = now
+
+        clean_subject = str(subject or "").replace("\r", " ").replace("\n", " ").strip()
+        clean_body = str(body_text or "")
+        try:
+            return bool(send_email(recipient, clean_subject, clean_body))
+        except Exception:
+            try:
+                if app is not None and hasattr(app, "logger"):
+                    app.logger.warning("Alerte e-mail sécurité non envoyée")
+            except Exception:
+                pass
+            return False
+    except Exception:
+        return False
+
+
+def build_login_lockout_alert_body(email: str, ip: str = "") -> str:
+    """Construit le texte brut d'alerte de verrouillage (sans secret ni Host)."""
+    event_time = datetime.now().strftime("%d/%m/%Y à %H:%M")
+    try:
+        login_url = app_base_url().rstrip("/") + "/login"
+    except Exception:
+        login_url = "/login"
+    clean_ip = clean_line(ip, 64) if ip else ""
     lines = [
         "Bonjour,",
         "",
-        "Notre système a détecté et bloqué plusieurs tentatives de connexion infructueuses sur le compte associé à cette adresse e-mail :",
-        email,
+        "Plusieurs tentatives de connexion infructueuses ont été détectées sur le compte associé à cette adresse e-mail :",
+        str(email or ""),
         "",
+        "Par précaution, une protection temporaire a été activée pour bloquer ces essais.",
         f"Date et heure approximatives de l'événement : {event_time}",
     ]
-    if ip:
-        lines.append(f"Adresse IP d'origine : {ip}")
+    if clean_ip:
+        lines.append(f"Adresse IP d'origine : {clean_ip}")
     lines.extend(
         [
             "",
-            f"Accéder à Reglano en toute sécurité : {login_url}",
+            "Si vous étiez à l’origine de ces essais, ignorez simplement ce message. Sinon, nous vous recommandons de changer votre mot de passe et de vérifier votre code de sécurité à deux facteurs (2FA).",
             "",
-            "Si vous étiez à l'origine de ces essais, ignorez simplement ce message. Sinon, nous vous recommandons de changer votre mot de passe et de vérifier votre code de sécurité à deux facteurs (2FA).",
+            f"Accéder à Reglano en toute sécurité : {login_url}",
             "",
             "L'équipe Reglano",
         ]
     )
     return "\n".join(lines)
-
-
-def _notify_login_security_alert(
-    kind: str,
-    email_key: str | None,
-    context_info: dict | None = None,
-) -> bool:
-    if kind not in ALERT_KINDS:
-        return False
-
-    email = clean_line(email_key or "", 180).strip()
-    if not email or not is_valid_email(email):
-        return False
-
-    key = (kind, email.lower())
-    now = time.time()
-    with _alert_lock:
-        stale_keys = [
-            cache_key
-            for cache_key, timestamp in _last_alert_times.items()
-            if now - timestamp > _CACHE_TTL_SECONDS
-        ]
-        for stale_key in stale_keys:
-            _last_alert_times.pop(stale_key, None)
-        last = _last_alert_times.get(key)
-        if last is not None and now - last <= _COOLDOWN_SECONDS:
-            return False
-        # Réservé au compte ciblé : aucun envoi en boucle aux autres membres.
-        _last_alert_times[key] = now
-
-    body = _build_alert_body(email, context_info)
-    try:
-        send_email(email, ALERT_SUBJECT, body)
-        return True
-    except Exception:
-        return False
-
-
-def notify_login_security_alert(
-    kind: str,
-    email_key: str | None,
-    context_info: dict | None = None,
-) -> bool:
-    """Envoie au plus une alerte par heure et par compte ciblé.
-
-    Une erreur d'envoi ou de construction ne doit jamais perturber la connexion.
-    """
-    try:
-        return _notify_login_security_alert(kind, email_key, context_info)
-    except Exception:
-        return False

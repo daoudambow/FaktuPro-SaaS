@@ -28,7 +28,11 @@ from .security import (
     unseal_secret,
     verify_totp_step,
 )
-from .security_alerts import notify_login_security_alert
+from .security_alerts import (
+    LOGIN_LOCKOUT_SUBJECT,
+    build_login_lockout_alert_body,
+    send_security_alert_email,
+)
 from .tenancy import active_company_for_user, create_company_for_user
 from .tokens import consume_auth_token, create_auth_token, find_auth_token, invalidate_auth_tokens
 from .utils import (
@@ -299,7 +303,20 @@ def login():
         ip_key = f"login-ip:{client_ip()}"
         mail_key = f"login-mail:{email}"
         if _login_attempt_count(db, ip_key) >= 15 or (email and _login_attempt_count(db, mail_key) >= 6):
-            notify_login_security_alert("login_lockout", email, {"ip": client_ip()})
+            if email:
+                existing = db.execute(
+                    "SELECT email FROM users WHERE LOWER(email) = ?", (email,)
+                ).fetchone()
+                if existing:
+                    target_email = existing["email"]
+                    body = build_login_lockout_alert_body(target_email, client_ip())
+                    send_security_alert_email(
+                        current_app._get_current_object(),
+                        target_email,
+                        LOGIN_LOCKOUT_SUBJECT,
+                        body,
+                        "auth_lockout:" + target_email.lower(),
+                    )
             flash("Trop de tentatives de connexion. Réessayez dans quelques minutes.", "error")
             return render_template("auth/login.html", email=email, next_url=next_param), 429
 
@@ -367,9 +384,17 @@ def login_2fa():
         ip_key = f"2fa-ip:{client_ip()}"
         user_key = f"2fa-user:{user['id']}"
         if _login_attempt_count(db, ip_key) >= 15 or _login_attempt_count(db, user_key) >= 6:
-            notify_login_security_alert("login_lockout", user["email"], {"ip": client_ip()})
+            target_email = user["email"]
+            body = build_login_lockout_alert_body(target_email, client_ip())
+            send_security_alert_email(
+                current_app._get_current_object(),
+                target_email,
+                LOGIN_LOCKOUT_SUBJECT,
+                body,
+                "auth_lockout:" + str(target_email).lower(),
+            )
             flash("Trop de tentatives de vérification. Réessayez dans quelques minutes.", "error")
-            return render_template("auth/login_2fa.html", email=user["email"]), 429
+            return render_template("auth/login_2fa.html", email=target_email), 429
 
         code = (request.form.get("code") or "").strip()
         secret = unseal_secret(user["totp_secret"])

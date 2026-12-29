@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% import "_macros.html" as m %}
-{% block title %}Sécurité de l'entreprise{% endblock %}
-{% block page_title %}Sécurité de l'entreprise{% endblock %}
-{% block page_subtitle %}Protection de votre espace et tentatives de connexion récentes.{% endblock %}
+{% block title %}Sécurité de mon entreprise{% endblock %}
+{% block page_title %}Sécurité de mon entreprise{% endblock %}
+{% block page_subtitle %}Protections actives et tentatives de connexion récentes de votre entreprise.{% endblock %}
 
 {% block topbar_actions %}
 <a class="btn btn-secondary" href="{{ url_for('auth.security') }}">{{ icon('shield', 17) }} Sécurité du compte</a>
@@ -14,18 +14,18 @@
   <section class="card">
     <div class="card-head">
       <div>
-        <h2>Protection de votre espace</h2>
+        <h2>Votre espace est protégé</h2>
         <p class="card-sub">Les protections déjà actives dans Reglano pour votre entreprise.</p>
       </div>
       <span class="badge badge-approved">{{ icon('shield', 14) }} Sécurité active</span>
     </div>
     <div class="stack">
-      <p class="muted"><strong>Mots de passe protégés :</strong> les mots de passe de vos comptes sont chiffrés et ne sont jamais conservés en clair.</p>
-      <p class="muted"><strong>Tentatives limitées :</strong> les essais de connexion répétés sont automatiquement bloqués temporairement et le compte concerné reçoit une alerte par e-mail.</p>
-      <p class="muted"><strong>Comptes et données isolés :</strong> vous pouvez activer la double authentification (2FA) depuis votre profil, et les données de votre entreprise restent strictement séparées de celles des autres entreprises.</p>
+      <p class="muted">Les mots de passe de vos comptes sont hachés et ne sont jamais conservés en clair.</p>
+      <p class="muted">Les essais répétés de mots de passe sont automatiquement limités et temporairement bloqués pour protéger les comptes.</p>
+      <p class="muted">La double authentification (2FA) est recommandée sur votre profil et les données de votre entreprise sont strictement isolées des autres entreprises.</p>
     </div>
     <div class="card-foot">
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('auth.security') }}">{{ icon('lock', 16) }} Configurer la 2FA sur mon profil</a>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('auth.security') }}">{{ icon('lock', 16) }} Activer ou vérifier la 2FA sur mon profil</a>
     </div>
   </section>
 
@@ -41,10 +41,9 @@
       <table class="table">
         <thead>
           <tr>
-            <th>Date et heure</th>
-            <th>Compte concerné</th>
+            <th>Date/Heure</th>
+            <th>Compte e-mail concerné</th>
             <th>Résultat</th>
-            <th>Détail</th>
           </tr>
         </thead>
         <tbody>
@@ -52,15 +51,17 @@
           <tr>
             <td class="nowrap">{{ attempt.attempted_at|datetimefr }}</td>
             <td>{{ attempt.email }}</td>
-            <td><span class="badge badge-rejected">Tentative échouée</span></td>
-            <td>Erreur de mot de passe</td>
+            <td>
+              <span class="badge badge-rejected">Échec</span>
+              <span class="muted small">Erreur de mot de passe</span>
+            </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
     {% else %}
-    {{ m.empty_state("Aucune tentative récente", "Aucune tentative de connexion échouée n'a été enregistrée pour les comptes actifs de votre entreprise.") }}
+    {{ m.empty_state("Aucune tentative récente", "Aucune tentative de connexion enregistrée pour le moment sur votre entreprise.") }}
     {% endif %}
     <div class="card-foot">
       <p class="muted small">Seules les tentatives liées aux adresses e-mail des membres actifs de votre entreprise sont affichées. Les événements des autres entreprises ne sont jamais visibles ici.</p>
