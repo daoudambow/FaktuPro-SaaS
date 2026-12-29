@@ -108,6 +108,9 @@ DUPLICATE_SCAN_LIMIT = 500
 DUPLICATE_DETAIL_LIMIT = 5
 MAX_PROFILE_HEADLINE = 160
 MAX_PROFILE_DESCRIPTION = 2000
+MAX_PROFILE_EXTRA_ITEMS = 2500
+MAX_PROFILE_EXTRA_ITEM_LINES = 40
+MAX_PUBLIC_MESSAGE = 2500
 MAX_PROFILE_CITY = 80
 MAX_PROFILE_ADDRESS = 240
 MAX_PROFILE_PHONE = 40
@@ -166,6 +169,56 @@ def _normalize_website(raw) -> tuple[str, bool]:
     return website, True
 
 
+def _profile_value(profile, key: str, default=""):
+    try:
+        value = profile[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
+
+
+def _split_extra_items(raw) -> list[str]:
+    text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    items = [line.strip() for line in text.split("\n") if line.strip()]
+    return items[:MAX_PROFILE_EXTRA_ITEM_LINES]
+
+
+def _company_initials(name) -> str:
+    words = [
+        word
+        for word in re.findall(r"[^\W_]+", str(name or ""))
+        if any(char.isalpha() for char in word)
+    ]
+    if not words:
+        return "EN"
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    return words[0][:2].upper()
+
+
+def _phone_tel_href(phone) -> str:
+    raw = str(phone or "").strip()
+    if not raw:
+        return ""
+    cleaned = re.sub(r"[^0-9+]", "", raw)
+    if cleaned.startswith("+"):
+        digits = re.sub(r"[^0-9]", "", cleaned[1:])
+        return f"+{digits}" if digits else ""
+    return re.sub(r"[^0-9]", "", cleaned)
+
+
+def _public_meta_description(profile) -> str:
+    headline = clean_line(_profile_value(profile, "headline"), MAX_PROFILE_HEADLINE)
+    if headline:
+        return headline
+    description = re.sub(r"\s+", " ", str(_profile_value(profile, "description"))).strip()
+    if len(description) > 160:
+        description = description[:160].rstrip() + "…"
+    if description:
+        return description
+    return clean_line(_profile_value(profile, "company_name"), 160)
+
+
 def _public_profile_exists(db, cid: int):
     return db.execute(
         "SELECT * FROM public_profiles WHERE company_id = ?", (cid,)
@@ -183,6 +236,7 @@ def _profile_form_defaults(db, cid: int) -> dict:
         data["is_published"] = int(data.get("is_published") or 0)
         data["show_prices"] = int(data.get("show_prices") or 0)
         data["accept_requests"] = int(data.get("accept_requests") or 0)
+        data["public_extra_items"] = data.get("public_extra_items") or ""
         return data
     return {
         "id": None,
@@ -192,6 +246,7 @@ def _profile_form_defaults(db, cid: int) -> dict:
         "sector": "",
         "headline": clean_line(settings.get("company_slogan", ""), MAX_PROFILE_HEADLINE),
         "description": "",
+        "public_extra_items": "",
         "city": clean_line(settings.get("company_city", ""), MAX_PROFILE_CITY),
         "address": clean_line(settings.get("company_address", ""), MAX_PROFILE_ADDRESS),
         "phone": clean_line(settings.get("company_phone", ""), MAX_PROFILE_PHONE),
@@ -214,6 +269,13 @@ def _parse_profile_form(form, db, cid: int) -> tuple[dict, dict, list[int]]:
     raw_email = form.get("email", "")
     raw_website = form.get("website", "")
     raw_sector = clean_line(form.get("sector"), 40)
+    raw_extra_items = str(form.get("public_extra_items", "") or "")
+    extra_lines = [
+        line.strip()
+        for line in raw_extra_items.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if line.strip()
+    ]
+    extra_items_text = "\n".join(extra_lines)
 
     flags_sent = bool(form.get("profile_flags_present"))
     data = {
@@ -222,6 +284,7 @@ def _parse_profile_form(form, db, cid: int) -> tuple[dict, dict, list[int]]:
         "sector": raw_sector,
         "headline": clean_line(raw_headline, MAX_PROFILE_HEADLINE),
         "description": clean_text(raw_description, MAX_PROFILE_DESCRIPTION),
+        "public_extra_items": extra_items_text,
         "city": clean_line(raw_city, MAX_PROFILE_CITY),
         "address": clean_line(raw_address, MAX_PROFILE_ADDRESS),
         "phone": clean_line(raw_phone, MAX_PROFILE_PHONE),
@@ -257,6 +320,14 @@ def _parse_profile_form(form, db, cid: int) -> tuple[dict, dict, list[int]]:
         errors["headline"] = f"L'accroche ne doit pas dépasser {MAX_PROFILE_HEADLINE} caractères."
     if _too_long(raw_description, MAX_PROFILE_DESCRIPTION):
         errors["description"] = f"La présentation ne doit pas dépasser {MAX_PROFILE_DESCRIPTION} caractères."
+    if len(extra_lines) > MAX_PROFILE_EXTRA_ITEM_LINES:
+        errors["public_extra_items"] = (
+            f"Le texte libre ne doit pas dépasser {MAX_PROFILE_EXTRA_ITEM_LINES} lignes non vides."
+        )
+    elif len(extra_items_text) > MAX_PROFILE_EXTRA_ITEMS:
+        errors["public_extra_items"] = (
+            "Le texte libre ne doit pas dépasser 2 500 caractères."
+        )
     if _too_long(raw_city, MAX_PROFILE_CITY):
         errors["city"] = f"La ville ne doit pas dépasser {MAX_PROFILE_CITY} caractères."
     if _too_long(raw_address, MAX_PROFILE_ADDRESS):
@@ -432,7 +503,7 @@ def _parse_public_request(form, profile) -> tuple[dict, list[dict], dict]:
         "email": clean_line(form.get("email"), 160).lower(),
         "phone": clean_line(form.get("phone"), 40),
         "city": clean_line(form.get("city"), 80),
-        "message": clean_text(form.get("message"), 2000),
+        "message": clean_text(form.get("message"), MAX_PUBLIC_MESSAGE),
     }
     errors: dict = {}
     if not data["name"]:
@@ -451,8 +522,8 @@ def _parse_public_request(form, profile) -> tuple[dict, list[dict], dict]:
         errors["city"] = "La ville ne doit pas dépasser 80 caractères."
     if not data["email"] and not data["phone"]:
         errors["contact"] = "Indiquez au moins un e-mail ou un numéro de téléphone."
-    if _too_long(form.get("message"), 2000):
-        errors["message"] = "Le message ne doit pas dépasser 2 000 caractères."
+    if _too_long(form.get("message"), MAX_PUBLIC_MESSAGE):
+        errors["message"] = "Le message ne doit pas dépasser 2 500 caractères."
 
     raw_ids: list[str] = []
     raw_ids.extend(form.getlist("product_ids"))
@@ -546,14 +617,16 @@ def ma_page_publique():
                     db.execute(
                         """
                         UPDATE public_profiles SET slug = ?, is_published = ?, sector = ?,
-                            headline = ?, description = ?, city = ?, address = ?, phone = ?,
+                            headline = ?, description = ?, public_extra_items = ?,
+                            city = ?, address = ?, phone = ?,
                             whatsapp = ?, email = ?, website = ?, show_prices = ?,
                             accept_requests = ?, updated_at = ?
                         WHERE company_id = ?
                         """,
                         (
                             data["slug"], data["is_published"], data["sector"],
-                            data["headline"], data["description"], data["city"],
+                            data["headline"], data["description"],
+                            data["public_extra_items"], data["city"],
                             data["address"], data["phone"], data["whatsapp"],
                             data["email"], data["website"], data["show_prices"],
                             data["accept_requests"], now, cid,
@@ -566,13 +639,14 @@ def ma_page_publique():
                         """
                         INSERT INTO public_profiles (
                             company_id, slug, is_published, sector, headline, description,
-                            city, address, phone, whatsapp, email, website, show_prices,
-                            accept_requests, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            public_extra_items, city, address, phone, whatsapp, email,
+                            website, show_prices, accept_requests, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             cid, data["slug"], data["is_published"], data["sector"],
-                            data["headline"], data["description"], data["city"],
+                            data["headline"], data["description"],
+                            data["public_extra_items"], data["city"],
                             data["address"], data["phone"], data["whatsapp"],
                             data["email"], data["website"], data["show_prices"],
                             data["accept_requests"], now, now,
@@ -600,7 +674,10 @@ def ma_page_publique():
                 )
             flash("Page publique enregistrée.", "success")
             return redirect(url_for("acquisition.ma_page_publique"))
-        flash("Corrigez les erreurs du formulaire.", "error")
+        if errors.get("public_extra_items"):
+            flash(errors["public_extra_items"], "error")
+        else:
+            flash("Corrigez les erreurs du formulaire.", "error")
 
     profile = _public_profile_exists(db, cid)
     public_url = ""
@@ -712,12 +789,20 @@ def annuaire():
 def _render_public_profile(profile, products, *, data=None, errors=None, source="web", status=200):
     sector_label = SECTORS.get(profile["sector"], "")
     whatsapp_digits = normalize_whatsapp_phone(profile["whatsapp"])
+    company_initials = _company_initials(profile["company_name"])
+    extra_items = _split_extra_items(_profile_value(profile, "public_extra_items"))
+    phone_tel = _phone_tel_href(_profile_value(profile, "phone"))
+    meta_description = _public_meta_description(profile)
     response = render_template(
         "public_site/company.html",
         profile=profile,
         products=products,
         sector_label=sector_label,
         whatsapp_digits=whatsapp_digits,
+        company_initials=company_initials,
+        extra_items=extra_items,
+        phone_tel=phone_tel,
+        meta_description=meta_description,
         data=data or _client_form_defaults(),
         errors=errors or {},
         source=source,

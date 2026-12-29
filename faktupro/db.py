@@ -583,6 +583,9 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         "products": {
             "is_public": "INTEGER NOT NULL DEFAULT 0",
         },
+        "public_profiles": {
+            "public_extra_items": "TEXT",
+        },
         "quote_requests": {
             "requested_items_json": "TEXT",
         },
@@ -839,6 +842,7 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
                 sector TEXT NOT NULL DEFAULT '',
                 headline TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL DEFAULT '',
+                public_extra_items TEXT,
                 city TEXT NOT NULL DEFAULT '',
                 address TEXT NOT NULL DEFAULT '',
                 phone TEXT NOT NULL DEFAULT '',
@@ -932,6 +936,9 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
         },
         "products": {
             "is_public": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "public_profiles": {
+            "public_extra_items": "TEXT",
         },
         "quote_requests": {
             "requested_items_json": "TEXT",
@@ -1180,6 +1187,7 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
             sector TEXT NOT NULL DEFAULT '',
             headline TEXT NOT NULL DEFAULT '',
             description TEXT NOT NULL DEFAULT '',
+            public_extra_items TEXT,
             city TEXT NOT NULL DEFAULT '',
             address TEXT NOT NULL DEFAULT '',
             phone TEXT NOT NULL DEFAULT '',

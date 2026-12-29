@@ -70,6 +70,12 @@
         {% if errors.get('description') %}<p class="field-error">{{ errors.get('description') }}</p>{% endif %}
       </div>
       <div class="field field-full">
+        <label for="public_extra_items">Ce que vous vendez : texte libre (sans lien avec votre stock)</label>
+        <textarea class="textarea input {{ 'input-error' if errors.get('public_extra_items') }}" id="public_extra_items" name="public_extra_items" rows="7" maxlength="2500">{{ data.public_extra_items }}</textarea>
+        <p class="hint">Une offre par ligne (40 lignes non vides et 2 500 caractères maximum). Présentez ici ce que vous vendez même hors catalogue : prestations, formations, services sur mesure, fournitures spécifiques… Chaque ligne est affichée sur votre page publique dans « Nos produits et services », sans prix calculé et sans lien avec votre stock.</p>
+        {% if errors.get('public_extra_items') %}<p class="field-error">{{ errors.get('public_extra_items') }}</p>{% endif %}
+      </div>
+      <div class="field field-full">
         <div class="check-row">
           <label class="checkbox">
             <input type="checkbox" name="is_published" value="1" {{ 'checked' if data.is_published }}>

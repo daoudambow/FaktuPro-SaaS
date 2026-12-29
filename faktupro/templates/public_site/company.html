@@ -1,152 +1,239 @@
 {% extends "public_site/base.html" %}
 {% from "_icons.html" import icon %}
-{% block title %}{{ profile.company_name }}{% endblock %}
+{% block title %}{{ profile.company_name }} — Demander un devis{% endblock %}
+{% block meta_description %}{{ meta_description }}{% endblock %}
+{% block site_header %}{% endblock %}
 
 {% block public_content %}
-<section class="site-company-hero">
-  <div class="site-company-hero-main">
-    <span class="eyebrow">{{ sector_label or 'Entreprise' }}</span>
-    <h1>{{ profile.company_name }}</h1>
-    {% if profile.headline %}<p class="site-company-headline">{{ profile.headline }}</p>{% endif %}
-    <div class="site-company-meta">
-      {% if profile.city %}<span>{{ icon('building', 15) }} {{ profile.city }}</span>{% endif %}
-      {% if profile.address %}<span>{{ profile.address }}</span>{% endif %}
-      {% if profile.phone %}<span>{{ icon('phone', 15) }} <a class="link" href="tel:{{ profile.phone }}">{{ profile.phone }}</a></span>{% endif %}
-      {% if profile.email %}<span>{{ icon('mail', 15) }} <a class="link" href="mailto:{{ profile.email }}">{{ profile.email }}</a></span>{% endif %}
-      {% if whatsapp_digits %}<span><a class="link" href="https://wa.me/{{ whatsapp_digits }}" target="_blank" rel="noopener">WhatsApp</a></span>{% endif %}
-      {% if profile.website %}<span><a class="link" href="{{ profile.website }}" target="_blank" rel="noopener">{{ profile.website }}</a></span>{% endif %}
-    </div>
-  </div>
-  <div class="site-company-hero-actions">
+<header class="pv-topbar">
+  <a class="pv-brand" href="{{ url_for('acquisition.public_profile', slug=profile.slug) }}">
+    <span class="pv-brand-badge" aria-hidden="true">{{ company_initials }}</span>
+    <span class="pv-brand-name">{{ profile.company_name }}</span>
+  </a>
+  <nav class="pv-topnav" aria-label="Navigation de l'entreprise">
+    {% if extra_items or products %}
+    <a class="pv-topnav-link" href="#produits-vitrine">Nos produits</a>
+    {% endif %}
+    <a class="pv-topnav-link" href="#contact-vitrine">Contact</a>
+  </nav>
+</header>
+
+<section class="pv-hero">
+  <span class="pv-pill">{{ sector_label or 'Entreprise' }}{% if profile.city %} · {{ profile.city }}{% endif %}</span>
+  <h1>{{ profile.company_name }}</h1>
+  {% if profile.headline %}<p class="pv-hero-lead">{{ profile.headline }}</p>{% endif %}
+  {% if profile.accept_requests or whatsapp_digits or phone_tel %}
+  <div class="pv-hero-actions">
     {% if profile.accept_requests %}
-    <a class="btn btn-primary" href="#demande">{{ icon('send', 17) }} Demander un devis</a>
+    <a class="pv-btn pv-btn-hero-primary" href="#demander-devis">Demander un devis</a>
+    {% endif %}
+    {% if whatsapp_digits %}
+    <a class="pv-btn pv-btn-hero-outline" href="https://wa.me/{{ whatsapp_digits }}" target="_blank" rel="noopener noreferrer">Contacter sur WhatsApp</a>
+    {% elif phone_tel %}
+    <a class="pv-btn pv-btn-hero-outline" href="tel:{{ phone_tel }}">Appeler l'entreprise</a>
     {% endif %}
   </div>
+  {% endif %}
 </section>
 
 {% if profile.description %}
-<section class="site-section">
-  <div class="card site-prose">
-    <h2>Présentation</h2>
-    <p>{{ profile.description }}</p>
+<section class="pv-card pv-section">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Présentation</span>
+    <h2>À propos</h2>
   </div>
+  <p class="pv-preline">{{ profile.description }}</p>
 </section>
 {% endif %}
 
-<section class="site-section" id="catalogue">
-  <div class="site-section-head">
-    <div>
-      <span class="eyebrow">Catalogue</span>
-      <h2>Produits et services</h2>
-    </div>
+<section class="pv-card pv-section" id="produits-vitrine">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Offre</span>
+    <h2>Nos produits et services</h2>
+    <p class="pv-section-sub">Découvrez ce que {{ profile.company_name }} propose, sur catalogue ou sur mesure.</p>
   </div>
-  {% if products %}
-  <div class="site-products-grid">
-    {% for p in products %}
-    <article class="site-product-card">
-      <div class="site-card-head">
-        <span class="badge {{ 'badge-service' if p.is_service else 'badge-product' }}">{{ 'Service' if p.is_service else 'Produit' }}</span>
-        {% if p.category %}<span class="site-meta">{{ p.category }}</span>{% endif %}
-      </div>
-      <h3>{{ p.name }}</h3>
-      {% if p.description %}<p class="site-card-text">{{ p.description }}</p>{% endif %}
-      <div class="site-product-foot">
-        <span class="site-price">
-          {% if profile.show_prices %}{{ p.price|money(profile.company_currency) }}{% else %}Prix sur demande{% endif %}
-        </span>
-        {% if p.unit %}<span class="site-meta">/ {{ p.unit }}</span>{% endif %}
-      </div>
+  {% if extra_items %}
+  <div class="pv-grid pv-grid-2 pv-extra-grid">
+    {% for item in extra_items %}
+    <article class="pv-extra-card">
+      <span class="pv-extra-mark" aria-hidden="true"></span>
+      <p class="pv-extra-text">{{ item }}</p>
     </article>
     {% endfor %}
   </div>
-  {% else %}
-  <div class="empty-state empty-state-sm"><p class="muted">Aucun produit public pour le moment.</p></div>
+  {% endif %}
+  {% if products %}
+  <div class="pv-grid pv-grid-3">
+    {% for p in products %}
+    <article class="pv-product-card">
+      <div class="pv-product-head">
+        <span class="pv-badge {{ 'pv-badge-service' if p.is_service else 'pv-badge-product' }}">{{ 'Service' if p.is_service else 'Produit' }}</span>
+        {% if p.category %}<span class="pv-product-cat">{{ p.category }}</span>{% endif %}
+      </div>
+      <h3>{{ p.name }}</h3>
+      {% if p.description %}<p class="pv-product-desc">{{ p.description }}</p>{% endif %}
+      <div class="pv-product-foot">
+        {% if profile.show_prices %}
+        <span class="pv-price">{{ p.price|money(profile.company_currency) }}{% if p.unit %}<small> / {{ p.unit }}</small>{% endif %}</span>
+        {% else %}
+        <span class="pv-price pv-price-ask">Prix sur demande</span>
+        {% endif %}
+      </div>
+      <p class="pv-product-note">Demandez un devis pour confirmer disponibilités et conditions.</p>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if not extra_items and not products %}
+  <p class="pv-empty">Aucun produit public pour le moment.</p>
+  {% endif %}
+</section>
+
+<section class="pv-card pv-section" id="contact-vitrine">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Contact</span>
+    <h2>Nous contacter</h2>
+  </div>
+  <div class="pv-contact-grid">
+    {% if profile.city %}
+    <div class="pv-contact-tile">
+      <span class="pv-contact-label">{{ icon('building', 16) }} Ville</span>
+      <span class="pv-contact-value">{{ profile.city }}</span>
+    </div>
+    {% endif %}
+    {% if profile.address %}
+    <div class="pv-contact-tile">
+      <span class="pv-contact-label">{{ icon('building', 16) }} Adresse</span>
+      <span class="pv-contact-value">{{ profile.address }}</span>
+    </div>
+    {% endif %}
+    {% if profile.phone %}
+    <div class="pv-contact-tile">
+      <span class="pv-contact-label">{{ icon('phone', 16) }} Téléphone</span>
+      <span class="pv-contact-value">{% if phone_tel %}<a href="tel:{{ phone_tel }}">{{ profile.phone }}</a>{% else %}{{ profile.phone }}{% endif %}</span>
+    </div>
+    {% endif %}
+    {% if whatsapp_digits %}
+    <div class="pv-contact-tile">
+      <span class="pv-contact-label">{{ icon('phone', 16) }} WhatsApp</span>
+      <span class="pv-contact-value"><a href="https://wa.me/{{ whatsapp_digits }}" target="_blank" rel="noopener noreferrer">{{ profile.whatsapp }}</a></span>
+    </div>
+    {% endif %}
+    {% if profile.email %}
+    <div class="pv-contact-tile">
+      <span class="pv-contact-label">{{ icon('mail', 16) }} E-mail</span>
+      <span class="pv-contact-value"><a href="mailto:{{ profile.email }}">{{ profile.email }}</a></span>
+    </div>
+    {% endif %}
+    {% if profile.website %}
+    <div class="pv-contact-tile">
+      <span class="pv-contact-label">Site web</span>
+      <span class="pv-contact-value">
+        {% if profile.website.startswith('http://') or profile.website.startswith('https://') %}
+        <a href="{{ profile.website }}" target="_blank" rel="noopener noreferrer">Visiter notre site web</a>
+        {% else %}
+        {{ profile.website }}
+        {% endif %}
+      </span>
+    </div>
+    {% endif %}
+  </div>
+  {% if not (profile.city or profile.address or profile.phone or whatsapp_digits or profile.email or profile.website) %}
+  <p class="pv-empty">Les coordonnées publiques seront bientôt disponibles.</p>
   {% endif %}
 </section>
 
 {% if profile.accept_requests %}
-<section class="site-section" id="demande">
-  <div class="card site-request-card">
-    <div class="card-head">
-      <div>
-        <span class="eyebrow">Demande de devis</span>
-        <h2>Décrivez votre besoin</h2>
-        <p class="card-sub">Votre demande est transmise à {{ profile.company_name }}, qui peut être notifiée par e-mail afin de vous répondre.</p>
-      </div>
-    </div>
-    {% if errors.get('form') %}
-    <div class="alert alert-error alert-inline" role="alert"><span class="alert-text">{{ errors.get('form') }}</span></div>
-    {% endif %}
-    <form method="post" action="{{ url_for('acquisition.public_request', slug=profile.slug) }}" class="form-card">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="source" value="{{ source }}">
-      <div class="hp-field" aria-hidden="true">
-        <label for="request-website">Ne pas remplir</label>
-        <input id="request-website" type="text" name="website" tabindex="-1" autocomplete="off">
-      </div>
-      <div class="form-grid">
-        <div class="field">
-          <label for="request-name">Votre nom <span class="req">*</span></label>
-          <input class="input {{ 'input-error' if errors.get('name') }}" id="request-name" name="name" type="text" maxlength="120" value="{{ data.name }}" required>
-          {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
-        </div>
-        <div class="field">
-          <label for="request-company">Entreprise</label>
-          <input class="input" id="request-company" name="company" type="text" maxlength="160" value="{{ data.company }}">
-        </div>
-        <div class="field">
-          <label for="request-email">E-mail</label>
-          <input class="input {{ 'input-error' if errors.get('email') }}" id="request-email" name="email" type="email" maxlength="160" value="{{ data.email }}">
-          {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
-        </div>
-        <div class="field">
-          <label for="request-phone">Téléphone</label>
-          <input class="input" id="request-phone" name="phone" type="tel" maxlength="40" value="{{ data.phone }}">
-        </div>
-        <div class="field">
-          <label for="request-city">Ville</label>
-          <input class="input" id="request-city" name="city" type="text" maxlength="80" value="{{ data.city }}">
-        </div>
-        {% if errors.get('contact') %}<p class="field-error field-full">{{ errors.get('contact') }}</p>{% endif %}
-        <div class="field field-full">
-          <label for="request-message">Votre message</label>
-          <textarea class="textarea input {{ 'input-error' if errors.get('message') }}" id="request-message" name="message" rows="5" maxlength="2000">{{ data.message }}</textarea>
-          {% if errors.get('message') %}<p class="field-error">{{ errors.get('message') }}</p>{% endif %}
-        </div>
-      </div>
-      {% if products %}
-      <fieldset class="site-product-picker">
-        <legend>Produits ou services souhaités (facultatif)</legend>
-        {% if errors.get('products') %}<p class="field-error">{{ errors.get('products') }}</p>{% endif %}
-        <div class="site-product-options">
-          {% for p in products %}
-          <div class="site-product-option">
-            <label class="checkbox">
-              <input type="checkbox" name="product_ids" value="{{ p.id }}">
-              <span><strong>{{ p.name }}</strong>{% if p.unit %}<small>{{ p.unit }}</small>{% endif %}</span>
-            </label>
-            <label class="site-qty">
-              <span>Qté</span>
-              <input class="input" type="number" name="qty_{{ p.id }}" value="1" min="1" max="10000" step="1" inputmode="numeric" aria-label="Quantité pour {{ p.name }}">
-            </label>
-          </div>
-          {% endfor %}
-        </div>
-      </fieldset>
-      {% endif %}
-      <p class="hint">Les informations saisies dans ce formulaire sont reçues uniquement par {{ profile.company_name }} (et traitées techniquement par la plateforme Reglano éditée par WATEX TELECOM) afin de vous répondre concernant votre demande de devis. Elles sont utilisées exclusivement pour vous recontacter au sujet de votre demande de devis. <a class="link" href="{{ url_for('main.legal_privacy') }}">Consulter la politique de confidentialité</a></p>
-      <div class="form-actions">
-        <button class="btn btn-primary" type="submit">{{ icon('send', 17) }} Envoyer ma demande</button>
-      </div>
-    </form>
+<section class="pv-card pv-section pv-form" id="demander-devis">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Devis</span>
+    <h2>Demandez un devis personnalisé</h2>
+    <p class="pv-section-sub">Votre demande est transmise à {{ profile.company_name }}, qui peut être notifiée par e-mail afin de vous répondre.</p>
   </div>
+  {% if errors.get('form') %}
+  <div class="alert alert-error alert-inline" role="alert"><span class="alert-text">{{ errors.get('form') }}</span></div>
+  {% endif %}
+  <form method="post" action="{{ url_for('acquisition.public_request', slug=profile.slug) }}" class="pv-form-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="source" value="{{ source }}">
+    <div class="hp-field" aria-hidden="true">
+      <label for="request-website">Ne pas remplir</label>
+      <input id="request-website" type="text" name="website" tabindex="-1" autocomplete="off">
+    </div>
+    <div class="pv-form-grid">
+      <div class="field">
+        <label for="request-name">Votre nom <span class="req">*</span></label>
+        <input class="input {{ 'input-error' if errors.get('name') }}" id="request-name" name="name" type="text" maxlength="120" value="{{ data.name }}" required>
+        {% if errors.get('name') %}<p class="field-error">{{ errors.get('name') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="request-company">Entreprise</label>
+        <input class="input" id="request-company" name="company" type="text" maxlength="160" value="{{ data.company }}">
+      </div>
+      <div class="field">
+        <label for="request-email">E-mail</label>
+        <input class="input {{ 'input-error' if errors.get('email') }}" id="request-email" name="email" type="email" maxlength="160" value="{{ data.email }}">
+        {% if errors.get('email') %}<p class="field-error">{{ errors.get('email') }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="request-phone">Téléphone</label>
+        <input class="input" id="request-phone" name="phone" type="tel" maxlength="40" value="{{ data.phone }}">
+      </div>
+      <div class="field">
+        <label for="request-city">Ville</label>
+        <input class="input" id="request-city" name="city" type="text" maxlength="80" value="{{ data.city }}">
+      </div>
+      {% if errors.get('contact') %}<p class="field-error field-full">{{ errors.get('contact') }}</p>{% endif %}
+    </div>
+    <div class="pv-note">
+      <strong>Un besoin qui ne figure pas dans la liste ?</strong>
+      <p>Indiquez librement les produits, références ou prestations recherchés : même hors catalogue, {{ profile.company_name }} peut étudier votre demande et vous répondre.</p>
+    </div>
+    <div class="field pv-field-message">
+      <label for="request-message">Votre message ou liste de produits recherchés</label>
+      <textarea class="textarea input {{ 'input-error' if errors.get('message') }}" id="request-message" name="message" rows="6" maxlength="2500">{{ data.message }}</textarea>
+      {% if errors.get('message') %}<p class="field-error">{{ errors.get('message') }}</p>{% endif %}
+    </div>
+    {% if products %}
+    <fieldset class="pv-product-picker">
+      <legend>Produits ou services souhaités (facultatif)</legend>
+      {% if errors.get('products') %}<p class="field-error">{{ errors.get('products') }}</p>{% endif %}
+      {% if errors.get('quantities') %}<p class="field-error">{{ errors.get('quantities') }}</p>{% endif %}
+      <div class="pv-product-options">
+        {% for p in products %}
+        <div class="pv-product-option">
+          <label class="checkbox">
+            <input type="checkbox" name="product_ids" value="{{ p.id }}">
+            <span><strong>{{ p.name }}</strong>{% if p.unit %}<small>{{ p.unit }}</small>{% endif %}</span>
+          </label>
+          <label class="pv-qty">
+            <span>Qté</span>
+            <input class="input" type="number" name="qty_{{ p.id }}" value="1" min="1" max="10000" step="1" inputmode="numeric" aria-label="Quantité pour {{ p.name }}">
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endif %}
+    <p class="hint">Les informations saisies dans ce formulaire sont reçues uniquement par {{ profile.company_name }} (et traitées techniquement par la plateforme Reglano éditée par WATEX TELECOM) afin de vous répondre concernant votre demande de devis. Elles sont utilisées exclusivement pour vous recontacter au sujet de votre demande de devis. <a class="link" href="{{ url_for('main.legal_privacy') }}">Consulter la politique de confidentialité</a></p>
+    <div class="pv-form-actions">
+      <button class="pv-btn pv-btn-primary" type="submit">{{ icon('send', 17) }} Envoyer ma demande</button>
+    </div>
+  </form>
 </section>
 {% else %}
-<section class="site-section">
-  <div class="card site-prose">
+<section class="pv-card pv-section pv-form pv-requests-closed" id="demander-devis">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Demandes en ligne</span>
     <h2>Demandes en ligne indisponibles</h2>
-    <p>Cette entreprise ne reçoit pas de demandes de devis en ligne pour le moment. Utilisez ses coordonnées ci-dessus pour la contacter.</p>
+    <p class="pv-section-sub">Cette entreprise ne reçoit pas de demandes de devis en ligne pour le moment. Utilisez ses coordonnées ci-dessus pour la contacter.</p>
   </div>
+  {% if phone_tel or whatsapp_digits %}
+  <div class="pv-hero-actions">
+    {% if phone_tel %}<a class="pv-btn pv-btn-primary" href="tel:{{ phone_tel }}">Appeler l'entreprise</a>{% endif %}
+    {% if whatsapp_digits %}<a class="pv-btn pv-btn-secondary" href="https://wa.me/{{ whatsapp_digits }}" target="_blank" rel="noopener noreferrer">Contacter sur WhatsApp</a>{% endif %}
+  </div>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

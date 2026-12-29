@@ -5,43 +5,44 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>{% block title %}Annuaire{% endblock %} — Reglano</title>
+  <title>{% block title %}Annuaire des entreprises{% endblock %}</title>
+  <meta name="description" content="{% block meta_description %}Entreprises et produits publiés sur Reglano : trouvez un prestataire et demandez un devis.{% endblock %}">
   <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
-<body class="public-body site-public-body">
-<div class="site-public-shell">
-  <header class="site-public-header">
-    <a class="brand brand-dark" href="{{ url_for('main.index') }}">
-      <span class="brand-mark">{{ icon('wallet', 22) }}</span>
-      <span class="brand-text">Reglano</span>
-    </a>
-    <nav class="site-public-nav" aria-label="Navigation publique">
-      <a class="link" href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
+<body class="public-body site-public-body pv-body">
+<div class="pv-shell">
+  {% block site_header %}
+  <header class="pv-globalbar">
+    <a class="pv-globalbrand" href="{{ url_for('main.index') }}">Reglano</a>
+    <nav class="pv-globalnav" aria-label="Navigation publique">
+      <a href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
       {% if g.user %}
       {% if g.company %}
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('main.dashboard') }}">Mon espace</a>
+      <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('main.dashboard') }}">Mon espace</a>
       {% elif g.user.is_superadmin %}
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.index') }}">Console</a>
+      <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('platform.index') }}">Console</a>
       {% else %}
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('companies.index') }}">Mes entreprises</a>
+      <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('companies.index') }}">Mes entreprises</a>
       {% endif %}
       {% else %}
-      <a class="link" href="{{ url_for('auth.login') }}">Connexion</a>
-      <a class="btn btn-primary btn-sm" href="{{ url_for('auth.register') }}">Essai gratuit</a>
+      <a href="{{ url_for('auth.login') }}">Connexion</a>
+      <a class="pv-btn pv-btn-primary pv-btn-sm" href="{{ url_for('auth.register') }}">Essai gratuit</a>
       {% endif %}
     </nav>
   </header>
+  {% endblock %}
   {% include "_flashes.html" %}
-  <main class="site-public-main">
+  <main class="pv-main">
     {% block public_content %}{% endblock %}
   </main>
-  <footer class="site-public-footer">
-    <span><strong>Reglano</strong> — pages publiques des entreprises</span>
-    <div class="site-public-footer-links">
-      <a class="link" href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
-      <a class="link" href="{{ url_for('main.legal_cgu') }}">CGU</a>
-      <a class="link" href="{{ url_for('main.legal_privacy') }}">Confidentialité</a>
+  <footer class="pv-footer">
+    <div class="pv-footer-inner">
+      <span>Propulsé par <strong>Reglano</strong></span>
+      <div class="pv-footer-links">
+        <a href="{{ url_for('acquisition.annuaire') }}">Annuaire</a>
+        <a href="{{ url_for('main.legal_privacy') }}">Politique de confidentialité</a>
+      </div>
     </div>
   </footer>
 </div>

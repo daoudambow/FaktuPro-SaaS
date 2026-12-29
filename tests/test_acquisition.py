@@ -275,6 +275,7 @@ class AcquisitionTests(unittest.TestCase):
             "sector": "services",
             "headline": "Artisanat et services à Dakar",
             "description": "Présentation de l'entreprise.",
+            "public_extra_items": "",
             "city": "Dakar",
             "address": "Rue 10, Dakar",
             "phone": "+221 77 000 00 00",
@@ -286,9 +287,9 @@ class AcquisitionTests(unittest.TestCase):
         }
         values.update(overrides)
         columns = [
-            "slug", "is_published", "sector", "headline", "description", "city",
-            "address", "phone", "whatsapp", "email", "website", "show_prices",
-            "accept_requests",
+            "slug", "is_published", "sector", "headline", "description",
+            "public_extra_items", "city", "address", "phone", "whatsapp",
+            "email", "website", "show_prices", "accept_requests",
         ]
         existing = self.query_one(
             "SELECT id FROM public_profiles WHERE company_id = ?", (company_id,)
@@ -396,8 +397,9 @@ class AcquisitionTests(unittest.TestCase):
         expected_columns = {
             "public_profiles": [
                 "id", "company_id", "slug", "is_published", "sector", "headline",
-                "description", "city", "address", "phone", "whatsapp", "email",
-                "website", "show_prices", "accept_requests", "created_at", "updated_at",
+                "description", "public_extra_items", "city", "address", "phone",
+                "whatsapp", "email", "website", "show_prices", "accept_requests",
+                "created_at", "updated_at",
             ],
             "quote_requests": [
                 "id", "company_id", "product_id", "client_id", "quote_id", "name",
@@ -432,14 +434,27 @@ class AcquisitionTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS public_profiles", sqlite_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS quote_requests", sqlite_schema)
         self.assertIn("requested_items_json TEXT", sqlite_schema)
+        self.assertIn("public_extra_items TEXT", sqlite_schema)
 
         pg_schema = (ROOT / "faktupro/schema_postgres.sql").read_text(encoding="utf-8")
         self.assertIn("requested_items_json TEXT", pg_schema)
+        self.assertIn("public_extra_items TEXT", pg_schema)
         for line in pg_schema.splitlines():
-            if "requested_items_json" in line:
+            if "requested_items_json" in line or "public_extra_items" in line:
                 self.assertNotIn("INDEX", line.upper())
                 self.assertNotIn("UNIQUE", line.upper())
                 self.assertNotIn("CHECK", line.upper())
+        self.assertEqual(pg_schema.count("public_extra_items"), 1)
+        # Colonne nullable ajoutée de façon idempotente comme requested_items_json.
+        columns_sqlite = {row["name"]: row for row in self.query_all("PRAGMA table_info(public_profiles)")}
+        self.assertEqual(int(columns_sqlite["public_extra_items"]["notnull"]), 0)
+        self.assertIsNone(columns_sqlite["public_extra_items"]["dflt_value"])
+        db_module._ensure_columns(self._conn)
+        db_module._ensure_columns(self._conn)
+        self.assertIn(
+            "public_extra_items",
+            {row["name"] for row in self.query_all("PRAGMA table_info(public_profiles)")},
+        )
         self.assertIn("is_public INTEGER NOT NULL DEFAULT 0", pg_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS public_profiles", pg_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS quote_requests", pg_schema)
@@ -2665,14 +2680,16 @@ class AcquisitionTests(unittest.TestCase):
         self.assertNotIn("Contact Beta", public_html)
 
     def test_migration_and_backups_for_old_and_new_requested_items(self):
-        old_schema = subprocess.run(
-            ["git", "-C", str(ROOT), "show", "origin/master:faktupro/schema.sql"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout
+        # Ancien schéma reconstruit de façon déterministe sans les colonnes
+        # ajoutées aux lots 2 et 3 (origin/master peut déjà les contenir).
+        current_schema = (ROOT / "faktupro/schema.sql").read_text(encoding="utf-8")
+        old_schema = "\n".join(
+            line
+            for line in current_schema.splitlines()
+            if "requested_items_json" not in line and "public_extra_items" not in line
+        )
         self.assertNotIn("requested_items_json", old_schema)
+        self.assertNotIn("public_extra_items", old_schema)
         old_path = os.path.join(self._tmp.name, "old_requests.sqlite")
         old_items = json.dumps(
             [{"product_id": 1, "name": "Ancien Produit", "unit": "pièce", "price": 500}],
@@ -3018,6 +3035,366 @@ class AcquisitionTests(unittest.TestCase):
             self.assertNotIn(b"\x00", raw, path)
             self.assertNotIn(b"\r", raw, path)
             raw.decode("utf-8")
+
+    # ------------------------------------------------------------------
+    # 13. Vitrine riche : texte libre hors catalogue, produits et isolation
+    # ------------------------------------------------------------------
+    def test_public_showcase_rich_profile_catalog_extra_items_and_isolation(self):
+        admin = self.admin_a
+        extra_items = (
+            "Bobines de câble blindé pour chantier\n"
+            "Formation sur mesure pour entreprises\n"
+            "Maintenance de serveurs à domicile"
+        )
+        payload = {
+            "profile_flags_present": "1",
+            "slug": "alpha-vitrine",
+            "is_published": "1",
+            "sector": "services",
+            "headline": "Solutions techniques pour les entreprises",
+            "description": "Présentation complète de l'entreprise Alpha.\nDeuxième ligne.",
+            "city": "Dakar",
+            "address": "12 avenue Bourguiba, Dakar",
+            "phone": "+221 77 123 45 67",
+            "whatsapp": "+221 77 123 45 67",
+            "email": "contact@alpha-vitrine.test",
+            "website": "https://exemple-partenaire.sn",
+            "accept_requests": "1",
+            "public_product_ids": [str(self.prod_a_public1)],
+            "public_extra_items": (
+                "  Bobines de câble blindé pour chantier  \n"
+                "\n"
+                "Formation sur mesure pour entreprises\n"
+                "Maintenance de serveurs à domicile\n"
+            ),
+        }
+        # Validation serveur : plus de 40 lignes non vides ou plus de 2 500 caractères.
+        too_many_lines = "\n".join(f"Offre {index}" for index in range(41))
+        resp = self.post(
+            admin, "/ma-page-publique",
+            dict(payload, public_extra_items=too_many_lines),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("40 lignes non vides", body(resp))
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM public_profiles")["n"], 0
+        )
+        resp = self.post(
+            admin, "/ma-page-publique",
+            dict(payload, public_extra_items="A" * 2501),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("2 500 caractères", body(resp))
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM public_profiles")["n"], 0
+        )
+
+        products_before = {
+            row["id"]: row["stock"]
+            for row in self.query_all("SELECT id, stock FROM products")
+        }
+        invoices_before = self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"]
+        payments_before = self.query_one("SELECT COUNT(*) AS n FROM payments")["n"]
+
+        resp = self.post(admin, "/ma-page-publique", payload)
+        self.assertEqual(resp.status_code, 302)
+        profile = self.query_one(
+            "SELECT * FROM public_profiles WHERE company_id = ?", (self.company_a,)
+        )
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile["slug"], "alpha-vitrine")
+        self.assertEqual(profile["public_extra_items"], extra_items)
+        self.assertEqual(int(profile["is_published"]), 1)
+        self.assertEqual(int(profile["show_prices"]), 0)
+        self.assertEqual(int(profile["accept_requests"]), 1)
+        self.assertEqual(profile["website"], "https://exemple-partenaire.sn")
+
+        # Refus de mise à jour invalide : la valeur existante reste intacte.
+        resp = self.post(
+            admin, "/ma-page-publique",
+            dict(payload, public_extra_items=too_many_lines),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("40 lignes non vides", body(resp))
+        self.assertEqual(
+            self.query_one(
+                "SELECT public_extra_items FROM public_profiles WHERE company_id = ?",
+                (self.company_a,),
+            )["public_extra_items"],
+            extra_items,
+        )
+        resp = self.post(
+            admin, "/ma-page-publique",
+            dict(payload, public_extra_items="B" * 2501),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("2 500 caractères", body(resp))
+        self.assertEqual(
+            self.query_one(
+                "SELECT public_extra_items FROM public_profiles WHERE company_id = ?",
+                (self.company_a,),
+            )["public_extra_items"],
+            extra_items,
+        )
+
+        admin_page = body(admin.get("/ma-page-publique"))
+        self.assertIn('name="public_extra_items"', admin_page)
+        self.assertIn('rows="7"', admin_page)
+        self.assertIn('maxlength="2500"', admin_page)
+        self.assertIn(
+            "Ce que vous vendez : texte libre (sans lien avec votre stock)",
+            admin_page,
+        )
+        self.assertIn("Bobines de câble blindé pour chantier", admin_page)
+        self.assertIn("Maintenance de serveurs à domicile", admin_page)
+
+        anon = self.app.test_client()
+        resp = anon.get("/entreprise/alpha-vitrine")
+        self.assertEqual(resp.status_code, 200)
+        page = body(resp)
+        self.assertIn("<title>Entreprise Alpha — Demander un devis</title>", page)
+        self.assertIn(
+            '<meta name="description" content="Solutions techniques pour les entreprises">',
+            page,
+        )
+        self.assertIn('class="pv-hero"', page)
+        self.assertIn('class="pv-card pv-section"', page)
+        self.assertIn('class="pv-grid pv-grid-2 pv-extra-grid"', page)
+        self.assertIn('class="pv-grid pv-grid-3"', page)
+        self.assertIn('class="pv-brand-badge" aria-hidden="true">EA</span>', page)
+        for expected in (
+            "Entreprise Alpha",
+            "Solutions techniques pour les entreprises",
+            "Présentation complète de l'entreprise Alpha.",
+            "Dakar",
+            "12 avenue Bourguiba, Dakar",
+            "+221 77 123 45 67",
+            "tel:+221771234567",
+            "https://wa.me/221771234567",
+            "contact@alpha-vitrine.test",
+            "mailto:contact@alpha-vitrine.test",
+            'href="https://exemple-partenaire.sn"',
+            "Visiter notre site web",
+            "Bobines de câble blindé pour chantier",
+            "Formation sur mesure pour entreprises",
+            "Maintenance de serveurs à domicile",
+            "Produit Public Alpha",
+            ">Produit<",
+            "Prix sur demande",
+            "Demandez un devis pour confirmer disponibilités et conditions.",
+        ):
+            self.assertIn(expected, page)
+        self.assertNotIn(format_money(1500, "XOF"), page)
+        self.assertNotIn(format_money(500, "XOF"), page)
+        self.assertNotIn("Prix d'achat", page)
+        self.assertNotIn("Coût", page)
+        self.assertNotIn("stock", page.lower())
+        for hidden in (
+            "Service Public Alpha",
+            "Produit Prive Alpha",
+            "Produit Inactif Alpha",
+            "Produit Public Beta",
+        ):
+            self.assertNotIn(hidden, page)
+
+        products_after = {
+            row["id"]: row["stock"]
+            for row in self.query_all("SELECT id, stock FROM products")
+        }
+        self.assertEqual(products_after, products_before)
+        self.assertEqual(
+            len(products_after), len(products_before)
+        )
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM invoices")["n"], invoices_before
+        )
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM payments")["n"], payments_before
+        )
+
+        # Isolation : l'admin B ne lit ni ne modifie le texte libre de A.
+        resp = self.admin_b.get("/ma-page-publique")
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("Bobines de câble blindé", body(resp))
+        beta_payload = {
+            "profile_flags_present": "1",
+            "slug": "beta-vitrine",
+            "is_published": "1",
+            "sector": "commerce",
+            "headline": "Distribution Beta",
+            "description": "Présentation Beta.",
+            "city": "Thiès",
+            "address": "Route de Thiès",
+            "phone": "+221 76 000 00 00",
+            "whatsapp": "",
+            "email": "contact@beta-vitrine.test",
+            "website": "",
+            "show_prices": "1",
+            "accept_requests": "1",
+            "public_product_ids": [str(self.prod_b_public)],
+            "public_extra_items": "Offre Beta hors catalogue\nDistribution matériel Beta",
+        }
+        resp = self.post(self.admin_b, "/ma-page-publique", beta_payload)
+        self.assertEqual(resp.status_code, 302)
+        profile_a = self.query_one(
+            "SELECT * FROM public_profiles WHERE company_id = ?", (self.company_a,)
+        )
+        self.assertEqual(profile_a["public_extra_items"], extra_items)
+        profile_b = self.query_one(
+            "SELECT * FROM public_profiles WHERE company_id = ?", (self.company_b,)
+        )
+        self.assertEqual(
+            profile_b["public_extra_items"],
+            "Offre Beta hors catalogue\nDistribution matériel Beta",
+        )
+        beta_admin = body(self.admin_b.get("/ma-page-publique"))
+        self.assertIn("Offre Beta hors catalogue", beta_admin)
+        self.assertNotIn("Bobines de câble blindé", beta_admin)
+        alpha_admin = body(self.admin_a.get("/ma-page-publique"))
+        self.assertIn("Bobines de câble blindé", alpha_admin)
+        self.assertNotIn("Offre Beta hors catalogue", alpha_admin)
+
+        page_alpha = body(anon.get("/entreprise/alpha-vitrine"))
+        self.assertIn("Bobines de câble blindé pour chantier", page_alpha)
+        self.assertNotIn("Offre Beta hors catalogue", page_alpha)
+        self.assertEqual(
+            {
+                row["id"]: row["stock"]
+                for row in self.query_all("SELECT id, stock FROM products")
+            },
+            products_before,
+        )
+
+    # ------------------------------------------------------------------
+    # 14. Demandes désactivées : pas de formulaire, POST refusé, réactivation
+    # ------------------------------------------------------------------
+    def test_public_requests_disabled_hides_form_rejects_post_and_reactivation(self):
+        slug = "alpha-devis-ferme"
+        self._configure_profile(
+            self.company_a,
+            slug,
+            selected_products=(self.prod_a_public1,),
+            accept_requests=0,
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+        resp = anon.get(f"/entreprise/{slug}")
+        self.assertEqual(resp.status_code, 200)
+        disabled_page = body(resp)
+        self.assertIn("Demandes en ligne indisponibles", disabled_page)
+        self.assertNotIn(f'action="/entreprise/{slug}/demande"', disabled_page)
+        self.assertNotIn('name="message"', disabled_page)
+        self.assertIn("Appeler l'entreprise", disabled_page)
+        self.assertIn('href="tel:+221770000000"', disabled_page)
+        self.assertIn("Contacter sur WhatsApp", disabled_page)
+        self.assertIn("https://wa.me/221770000000", disabled_page)
+
+        resp = self.post(
+            anon,
+            f"/entreprise/{slug}/demande",
+            self._public_payload(name="Prospect Desactive"),
+            environ_base={"REMOTE_ADDR": "10.4.0.1"},
+        )
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 0
+        )
+        self.assertEqual(
+            self.query_one(
+                "SELECT COUNT(*) AS n FROM activity_log WHERE entity = 'demande_devis'"
+            )["n"],
+            0,
+        )
+        self.mail_mock.assert_not_called()
+
+        resp = self.post(
+            self.admin_a,
+            "/ma-page-publique",
+            {
+                "profile_flags_present": "1",
+                "slug": slug,
+                "is_published": "1",
+                "sector": "services",
+                "headline": "Artisanat et services à Dakar",
+                "description": "Présentation de l'entreprise.",
+                "public_extra_items": "",
+                "city": "Dakar",
+                "address": "Rue 10, Dakar",
+                "phone": "+221 77 000 00 00",
+                "whatsapp": "+221 77 000 00 00",
+                "email": "contact@entreprise.test",
+                "website": "https://www.entreprise.test",
+                "show_prices": "1",
+                "accept_requests": "1",
+                "public_product_ids": [str(self.prod_a_public1)],
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        active_page = body(anon.get(f"/entreprise/{slug}"))
+        self.assertIn(f'action="/entreprise/{slug}/demande"', active_page)
+        self.assertIn("Demandez un devis personnalisé", active_page)
+        self.assertIn("Votre message ou liste de produits recherchés", active_page)
+        self.assertIn("Un besoin qui ne figure pas dans la liste ?", active_page)
+        self.assertIn('maxlength="2500"', active_page)
+
+        free_message = (
+            "Bonjour, je souhaite un devis pour 20 cartouches non référencées "
+            "réf. XC-PRO 88, livraison à Dakar."
+        )
+        resp = self.post(
+            anon,
+            f"/entreprise/{slug}/demande",
+            self._public_payload(product_ids=[], message=free_message),
+            environ_base={"REMOTE_ADDR": "10.4.0.2"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers.get("Location"), f"/entreprise/{slug}/merci")
+        row = self.query_one("SELECT * FROM quote_requests ORDER BY id DESC LIMIT 1")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["message"], free_message)
+        self.assertEqual(row["requested_items"], "")
+        self.assertEqual(row["requested_items_json"], "[]")
+        self.assertEqual(self.mail_mock.call_count, 1)
+        self.assertEqual(self.mail_mock.call_args.args[0], "contact@entreprise.test")
+
+    # ------------------------------------------------------------------
+    # 15. CSP, marque, confidentialité et accueil connecté
+    # ------------------------------------------------------------------
+    def test_public_pages_csp_branding_privacy_and_connected_home(self):
+        slug = "alpha-securite"
+        self._configure_profile(
+            self.company_a,
+            slug,
+            selected_products=(self.prod_a_public1,),
+            public_extra_items="Installation réseau\nDépannage informatique",
+        )
+        anon = self.app.test_client()
+        for path in (f"/entreprise/{slug}", "/annuaire", f"/entreprise/{slug}/merci"):
+            resp = anon.get(path)
+            self.assertEqual(resp.status_code, 200, path)
+            text = resp.get_data(as_text=True)
+            lower = text.lower()
+            self.assertNotIn("<script", lower, path)
+            self.assertNotRegex(text, r"<[^>]*\son[a-z]+\s*=", path)
+            self.assertNotRegex(text, r"<[^>]*\sstyle\s*=", path)
+            self.assertNotIn("javascript:", lower, path)
+            self.assertNotIn("faktupro", lower, path)
+            self.assertIn("Propulsé par", text, path)
+            self.assertIn("<strong>Reglano</strong>", text, path)
+            self.assertIn('href="/annuaire"', text, path)
+            self.assertIn('href="/confidentialite"', text, path)
+            self.assertIn("Politique de confidentialité", text, path)
+
+        company_page = body(anon.get(f"/entreprise/{slug}"))
+        self.assertIn(f'action="/entreprise/{slug}/demande"', company_page)
+        self.assertIn("Consulter la politique de confidentialité", company_page)
+        self.assertIn("https://wa.me/", company_page)
+
+        home = self.admin_a.get("/", follow_redirects=True)
+        self.assertEqual(home.status_code, 200)
+        dashboard_page = body(home)
+        self.assertIn("css/app.css", dashboard_page)
+        self.assertIn('href="/demandes-devis"', dashboard_page)
 
 
 if __name__ == "__main__":

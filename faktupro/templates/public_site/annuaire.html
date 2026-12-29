@@ -1,14 +1,18 @@
 {% extends "public_site/base.html" %}
 {% from "_icons.html" import icon %}
 {% import "_macros.html" as m %}
-{% block title %}Annuaire des entreprises{% endblock %}
+{% block title %}Annuaire des entreprises — Reglano{% endblock %}
+{% block meta_description %}Trouvez une entreprise publiant ses produits, services et coordonnées sur Reglano et demandez un devis.{% endblock %}
 
 {% block public_content %}
-<section class="site-hero site-hero-compact">
-  <span class="eyebrow">Annuaire</span>
+<section class="pv-hero pv-hero-compact">
+  <span class="pv-pill">Annuaire</span>
   <h1>Trouvez une entreprise et demandez un devis</h1>
-  <p>Des entreprises publiant leurs produits, services et coordonnées pour répondre à vos besoins.</p>
-  <form class="site-search-form" method="get" action="{{ url_for('acquisition.annuaire') }}" role="search">
+  <p class="pv-hero-lead">Des entreprises publiant leurs produits, services et coordonnées pour répondre à vos besoins.</p>
+</section>
+
+<section class="pv-card pv-section pv-search-card">
+  <form class="pv-search-form" method="get" action="{{ url_for('acquisition.annuaire') }}" role="search">
     <div class="field">
       <label for="annuaire-q">Recherche</label>
       <input class="input" id="annuaire-q" type="search" name="q" value="{{ q }}" placeholder="Nom, activité, ville…">
@@ -22,36 +26,37 @@
         {% endfor %}
       </select>
     </div>
-    <div class="site-search-actions">
-      <button class="btn btn-primary" type="submit">{{ icon('search', 17) }} Rechercher</button>
-      {% if q or sector %}<a class="btn btn-ghost" href="{{ url_for('acquisition.annuaire') }}">Réinitialiser</a>{% endif %}
+    <div class="pv-search-actions">
+      <button class="pv-btn pv-btn-primary" type="submit">{{ icon('search', 17) }} Rechercher</button>
+      {% if q or sector %}<a class="pv-btn pv-btn-ghost" href="{{ url_for('acquisition.annuaire') }}">Réinitialiser</a>{% endif %}
     </div>
   </form>
 </section>
 
-<section class="site-section">
-  <div class="site-section-head">
+<section class="pv-card pv-section">
+  <div class="pv-section-head">
+    <span class="pv-eyebrow">Résultats</span>
     <h2>{{ total }} entreprise{{ 's' if total != 1 }} trouvée{{ 's' if total != 1 }}</h2>
   </div>
   {% if profiles %}
-  <div class="site-directory-grid">
+  <div class="pv-grid pv-grid-3">
     {% for p in profiles %}
-    <article class="site-directory-card">
-      <div class="site-card-head">
-        <span class="eyebrow">{{ sectors.get(p.sector, 'Entreprise') }}</span>
-        {% if p.city %}<span class="site-meta">{{ icon('building', 14) }} {{ p.city }}</span>{% endif %}
+    <article class="pv-directory-card">
+      <div class="pv-directory-head">
+        <span class="pv-badge pv-badge-product">{{ sectors.get(p.sector, 'Entreprise') }}</span>
+        {% if p.city %}<span class="pv-directory-meta">{{ icon('building', 14) }} {{ p.city }}</span>{% endif %}
       </div>
-      <h3><a class="site-card-link" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ p.company_name }}</a></h3>
-      {% if p.headline %}<p class="site-card-lead">{{ p.headline }}</p>{% endif %}
-      {% if p.description %}<p class="site-card-text">{{ p.description|truncate(150, true, '…') }}</p>{% endif %}
-      <div class="site-card-foot">
-        <a class="btn btn-secondary btn-sm" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ icon('eye', 15) }} Voir la page</a>
+      <h3><a class="pv-directory-link" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ p.company_name }}</a></h3>
+      {% if p.headline %}<p class="pv-directory-lead">{{ p.headline }}</p>{% endif %}
+      {% if p.description %}<p class="pv-directory-text">{{ p.description|truncate(150, true, '…') }}</p>{% endif %}
+      <div class="pv-directory-foot">
+        <a class="pv-btn pv-btn-secondary pv-btn-sm" href="{{ url_for('acquisition.public_profile', slug=p.slug) }}">{{ icon('eye', 15) }} Voir la page</a>
       </div>
     </article>
     {% endfor %}
   </div>
   {% if pages > 1 %}
-  <div class="site-pagination">
+  <div class="pv-pagination">
     {{ m.pager(page, pages, url_for('acquisition.annuaire', page=page - 1, q=q or None, secteur=sector or None), url_for('acquisition.annuaire', page=page + 1, q=q or None, secteur=sector or None)) }}
   </div>
   {% endif %}

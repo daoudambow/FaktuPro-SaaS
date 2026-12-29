@@ -557,6 +557,7 @@ CREATE TABLE IF NOT EXISTS public_profiles (
     sector TEXT NOT NULL DEFAULT '',
     headline TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
+    public_extra_items TEXT,
     city TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
