@@ -589,6 +589,7 @@ CREATE TABLE IF NOT EXISTS quote_requests (
     city TEXT NOT NULL DEFAULT '',
     message TEXT NOT NULL DEFAULT '',
     requested_items TEXT NOT NULL DEFAULT '[]',
+    requested_items_json TEXT,
     source TEXT NOT NULL DEFAULT 'web'
         CHECK (source IN ('web', 'qr', 'annuaire', 'whatsapp', 'manual', 'other')),
     status TEXT NOT NULL DEFAULT 'new'

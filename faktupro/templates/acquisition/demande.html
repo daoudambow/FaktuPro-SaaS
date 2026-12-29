@@ -41,14 +41,45 @@
       {% endif %}
     </section>
 
+    {% if duplicate_count %}
+    <div class="note-box duplicate-box">
+      <p>Doublon probable : ce contact (même e-mail ou même téléphone) a déjà envoyé {{ duplicate_count }} autre{{ 's' if duplicate_count != 1 }} demande{{ 's' if duplicate_count != 1 }} à votre entreprise.</p>
+      {% if duplicate_requests %}
+      <ul class="duplicate-list">
+        {% for other in duplicate_requests %}
+        <li><a class="link" href="{{ url_for('acquisition.request_detail', request_id=other.id) }}">Demande #{{ other.id }} — {{ other.name }} ({{ status_labels.get(other.status, 'Statut inconnu') }})</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% endif %}
+
     <section class="card">
       <div class="card-head">
         <div>
           <h2>Produits demandés</h2>
-          <p class="card-sub">{{ items|length }} article{{ 's' if items|length != 1 }} sélectionné{{ 's' if items|length != 1 }}</p>
+          {% set item_count = (request_items or items)|length %}
+          <p class="card-sub">{{ item_count }} article{{ 's' if item_count != 1 }} sélectionné{{ 's' if item_count != 1 }}</p>
         </div>
       </div>
-      {% if items %}
+      {% if request_items %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Produit demandé</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in request_items %}
+            <tr>
+              <td>{{ item.quantity }} × {{ item.name }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% elif items %}
       <div class="table-wrap">
         <table class="table">
           <thead>

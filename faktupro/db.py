@@ -583,6 +583,9 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         "products": {
             "is_public": "INTEGER NOT NULL DEFAULT 0",
         },
+        "quote_requests": {
+            "requested_items_json": "TEXT",
+        },
     }
     for table, cols in additions.items():
         if not _table_exists(conn, table):
@@ -868,6 +871,7 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
                 city TEXT NOT NULL DEFAULT '',
                 message TEXT NOT NULL DEFAULT '',
                 requested_items TEXT NOT NULL DEFAULT '[]',
+                requested_items_json TEXT,
                 source TEXT NOT NULL DEFAULT 'web'
                     CHECK (source IN ('web', 'qr', 'annuaire', 'whatsapp', 'manual', 'other')),
                 status TEXT NOT NULL DEFAULT 'new'
@@ -928,6 +932,9 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
         },
         "products": {
             "is_public": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "quote_requests": {
+            "requested_items_json": "TEXT",
         },
     }
     for table, cols in additions.items():
@@ -1209,6 +1216,7 @@ def _ensure_columns_postgres(conn: PgConnection) -> None:
             city TEXT NOT NULL DEFAULT '',
             message TEXT NOT NULL DEFAULT '',
             requested_items TEXT NOT NULL DEFAULT '[]',
+            requested_items_json TEXT,
             source TEXT NOT NULL DEFAULT 'web'
                 CHECK (source IN ('web', 'qr', 'annuaire', 'whatsapp', 'manual', 'other')),
             status TEXT NOT NULL DEFAULT 'new'

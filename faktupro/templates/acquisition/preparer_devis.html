@@ -59,10 +59,54 @@
     <section class="card">
       <div class="card-head">
         <div>
-          <h2>Ligne du devis</h2>
+          <h2>{{ 'Lignes du devis' if multi_line else 'Ligne du devis' }}</h2>
           <p class="card-sub">Le devis est créé en brouillon dans la devise de base ({{ base_code }}).</p>
         </div>
       </div>
+      {% if multi_line %}
+      {% if errors.get('items') %}
+      <div class="alert alert-error alert-inline" role="alert"><span class="alert-text">{{ errors.get('items') }}</span></div>
+      {% endif %}
+      <div class="table-wrap lines-wrap">
+        <table class="table lines-table">
+          <thead>
+            <tr>
+              <th class="col-desc">Désignation <span class="req">*</span></th>
+              <th class="col-qty">Quantité <span class="req">*</span></th>
+              <th class="col-price">Prix unitaire ({{ base_code }}) <span class="req">*</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for line in data.lines %}
+            <tr>
+              <td class="col-desc">
+                <input type="hidden" name="product_id" value="{{ line.product_id }}">
+                <input class="input {{ 'input-error' if errors.get('items') }}" type="text" name="description" value="{{ line.description }}" maxlength="240" aria-label="Désignation de la ligne {{ loop.index }}" required>
+              </td>
+              <td class="col-qty">
+                <input class="input {{ 'input-error' if errors.get('items') }}" type="number" name="quantity" value="{{ line.quantity }}" min="1" step="1" inputmode="numeric" aria-label="Quantité de la ligne {{ loop.index }}" required>
+              </td>
+              <td class="col-price">
+                <input class="input {{ 'input-error' if errors.get('items') }}" type="text" inputmode="{{ 'decimal' if base_decimals > 0 else 'numeric' }}" name="unit_price" value="{{ line.unit_price }}" aria-label="Prix unitaire de la ligne {{ loop.index }}" required>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Les quantités et les prix unitaires sont modifiables. Pour un produit du catalogue, le prix est celui en vigueur ; un produit supprimé reste en ligne libre.</p>
+      <div class="form-grid preparer-devis-extra">
+        <div class="field">
+          <label for="tax_rate">TVA (%)</label>
+          <input class="input {{ 'input-error' if errors.get('tax_rate') }}" id="tax_rate" name="tax_rate" type="text" inputmode="decimal" value="{{ data.tax_rate }}">
+          {% if errors.get('tax_rate') %}<p class="field-error">{{ errors.get('tax_rate') }}</p>{% endif %}
+        </div>
+        <div class="field field-full">
+          <label for="notes">Notes du devis</label>
+          <textarea class="textarea input" id="notes" name="notes" rows="4" maxlength="1000">{{ data.notes }}</textarea>
+        </div>
+      </div>
+      {% else %}
       <div class="form-grid">
         <div class="field field-full">
           <label for="description">Désignation <span class="req">*</span></label>
@@ -89,6 +133,7 @@
           <textarea class="textarea input" id="notes" name="notes" rows="4" maxlength="1000">{{ data.notes }}</textarea>
         </div>
       </div>
+      {% endif %}
     </section>
 
     <div class="form-actions form-actions-sticky">
@@ -122,7 +167,7 @@
     </section>
     <section class="card">
       <h2>Création en brouillon</h2>
-      <p class="hint">La préparation crée un client si nécessaire et un devis brouillon avec une seule ligne. Aucun stock n'est mouvementé et aucune facture n'est créée. Un seul devis peut être préparé par demande.</p>
+      <p class="hint">La préparation crée un client si nécessaire et un devis brouillon {% if multi_line %}avec les lignes demandées{% else %}avec une seule ligne{% endif %}. Aucun stock n'est mouvementé et aucune facture n'est créée. Un seul devis peut être préparé par demande.</p>
     </section>
   </div>
 </div>

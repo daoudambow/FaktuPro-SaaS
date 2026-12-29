@@ -71,7 +71,7 @@
       <div>
         <span class="eyebrow">Demande de devis</span>
         <h2>Décrivez votre besoin</h2>
-        <p class="card-sub">Votre demande est envoyée directement à {{ profile.company_name }}. Vous serez recontacté(e) par e-mail ou téléphone.</p>
+        <p class="card-sub">Votre demande est transmise à {{ profile.company_name }}, qui peut être notifiée par e-mail afin de vous répondre.</p>
       </div>
     </div>
     {% if errors.get('form') %}
@@ -120,18 +120,24 @@
         {% if errors.get('products') %}<p class="field-error">{{ errors.get('products') }}</p>{% endif %}
         <div class="site-product-options">
           {% for p in products %}
-          <label class="checkbox">
-            <input type="checkbox" name="product_ids" value="{{ p.id }}">
-            <span><strong>{{ p.name }}</strong>{% if p.unit %}<small>{{ p.unit }}</small>{% endif %}</span>
-          </label>
+          <div class="site-product-option">
+            <label class="checkbox">
+              <input type="checkbox" name="product_ids" value="{{ p.id }}">
+              <span><strong>{{ p.name }}</strong>{% if p.unit %}<small>{{ p.unit }}</small>{% endif %}</span>
+            </label>
+            <label class="site-qty">
+              <span>Qté</span>
+              <input class="input" type="number" name="qty_{{ p.id }}" value="1" min="1" max="10000" step="1" inputmode="numeric" aria-label="Quantité pour {{ p.name }}">
+            </label>
+          </div>
           {% endfor %}
         </div>
       </fieldset>
       {% endif %}
+      <p class="hint">Les informations saisies dans ce formulaire sont reçues uniquement par {{ profile.company_name }} (et traitées techniquement par la plateforme Reglano éditée par WATEX TELECOM) afin de vous répondre concernant votre demande de devis. Elles sont utilisées exclusivement pour vous recontacter au sujet de votre demande de devis. <a class="link" href="{{ url_for('main.legal_privacy') }}">Consulter la politique de confidentialité</a></p>
       <div class="form-actions">
         <button class="btn btn-primary" type="submit">{{ icon('send', 17) }} Envoyer ma demande</button>
       </div>
-      <p class="hint">Votre demande est enregistrée dans l'espace de l'entreprise. Aucun e-mail automatique n'est envoyé depuis ce formulaire.</p>
     </form>
   </div>
 </section>

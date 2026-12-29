@@ -54,6 +54,7 @@
           <td class="nowrap">{{ d.created_at|datetimefr }}</td>
           <td>
             <strong>{{ d.name }}</strong>
+            {% if d.id in duplicate_ids %}<span class="badge badge-duplicate">Doublon possible</span>{% endif %}
             {% if d.email %}<div class="muted small">{{ d.email }}</div>{% endif %}
             {% if d.phone %}<div class="muted small">{{ d.phone }}</div>{% endif %}
           </td>

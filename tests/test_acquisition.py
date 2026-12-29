@@ -65,6 +65,17 @@ class AcquisitionTests(unittest.TestCase):
             clear=False,
         )
         self._env_patch.start()
+        self._mail_patch = mock.patch(
+            "faktupro.acquisition.send_email", return_value=True
+        )
+        self.mail_mock = self._mail_patch.start()
+        self.addCleanup(self._mail_patch.stop)
+        self._smtp_patch = mock.patch(
+            "smtplib.SMTP",
+            side_effect=AssertionError("Aucun appel SMTP direct autorisé"),
+        )
+        self.smtp_mock = self._smtp_patch.start()
+        self.addCleanup(self._smtp_patch.stop)
         self.app = create_app(
             {
                 "TESTING": True,
@@ -391,7 +402,8 @@ class AcquisitionTests(unittest.TestCase):
             "quote_requests": [
                 "id", "company_id", "product_id", "client_id", "quote_id", "name",
                 "company", "email", "phone", "city", "message", "requested_items",
-                "source", "status", "internal_note", "ip", "created_at", "updated_at",
+                "requested_items_json", "source", "status", "internal_note", "ip",
+                "created_at", "updated_at",
             ],
         }
         for table, wanted in expected_columns.items():
@@ -419,8 +431,15 @@ class AcquisitionTests(unittest.TestCase):
         self.assertIn("slug TEXT NOT NULL UNIQUE COLLATE NOCASE", sqlite_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS public_profiles", sqlite_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS quote_requests", sqlite_schema)
+        self.assertIn("requested_items_json TEXT", sqlite_schema)
 
         pg_schema = (ROOT / "faktupro/schema_postgres.sql").read_text(encoding="utf-8")
+        self.assertIn("requested_items_json TEXT", pg_schema)
+        for line in pg_schema.splitlines():
+            if "requested_items_json" in line:
+                self.assertNotIn("INDEX", line.upper())
+                self.assertNotIn("UNIQUE", line.upper())
+                self.assertNotIn("CHECK", line.upper())
         self.assertIn("is_public INTEGER NOT NULL DEFAULT 0", pg_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS public_profiles", pg_schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS quote_requests", pg_schema)
@@ -620,11 +639,14 @@ class AcquisitionTests(unittest.TestCase):
         request_columns = [
             "id", "company_id", "product_id", "client_id", "quote_id", "name",
             "company", "email", "phone", "city", "message", "requested_items",
-            "source", "status", "internal_note", "ip", "created_at", "updated_at",
+            "requested_items_json", "source", "status", "internal_note", "ip",
+            "created_at", "updated_at",
         ]
         request_row = [
             1, 1, 1, None, None, "Awa Ndiaye", "Société Awa", "awa@example.test",
-            "+221761234567", "Dakar", "Bonjour", "[]", "qr", "new", "", "10.0.0.1",
+            "+221761234567", "Dakar", "Bonjour", "2 × Produit Alpha",
+            '[{"product_id": 1, "name": "Produit Alpha", "quantity": 2}]',
+            "qr", "new", "", "10.0.0.1",
             "2026-12-27 10:00:00", "2026-12-27 10:00:00",
         ]
         new_payload = {
@@ -1140,46 +1162,30 @@ class AcquisitionTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 302, submitted_source)
             self.assertTrue(resp.headers.get("Location", "").endswith("/merci"))
             row = self.query_one(
-                "SELECT source, requested_items FROM quote_requests WHERE ip = ?",
+                "SELECT source, requested_items, requested_items_json "
+                "FROM quote_requests WHERE ip = ?",
                 (ip,),
             )
             self.assertIsNotNone(row, ip)
             self.assertEqual(row["source"], expected_source, submitted_source)
-            items = json.loads(row["requested_items"])
+            items = json.loads(row["requested_items_json"])
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0]["product_id"], self.prod_a_public1)
+            self.assertEqual(items[0]["quantity"], 1)
+            self.assertIn("1 × Produit Public Alpha", row["requested_items"])
         self.assertEqual(
             self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 5
         )
 
     # ------------------------------------------------------------------
-    # 8. Demande publique : instantané, rate limit, merci, aucun e-mail
+    # 8. Demande publique : instantané, rate limit, merci, notification unique
     # ------------------------------------------------------------------
-    def test_public_request_snapshot_rate_limit_thankyou_disabled_and_no_email(self):
+    def test_public_request_snapshot_rate_limit_thankyou_disabled_and_notification(self):
         self._configure_profile(
             self.company_a,
             "alpha-services",
             selected_products=(self.prod_a_public1, self.prod_a_public2),
         )
-        mail_patch = mock.patch(
-            "faktupro.emails.send_email",
-            side_effect=AssertionError("Aucun e-mail ne doit être envoyé"),
-        )
-        mail_mock = mail_patch.start()
-        self.addCleanup(mail_patch.stop)
-        acq_mail_patch = mock.patch(
-            "faktupro.acquisition.send_email",
-            create=True,
-            side_effect=AssertionError("Aucun e-mail ne doit être envoyé"),
-        )
-        acq_mail_mock = acq_mail_patch.start()
-        self.addCleanup(acq_mail_patch.stop)
-        smtp_patch = mock.patch(
-            "smtplib.SMTP", side_effect=AssertionError("Aucun appel SMTP autorisé")
-        )
-        smtp_mock = smtp_patch.start()
-        self.addCleanup(smtp_patch.stop)
-
         anon = self.app.test_client()
         self.token(anon)
         path = "/entreprise/alpha-services/demande"
@@ -1215,24 +1221,38 @@ class AcquisitionTests(unittest.TestCase):
         self.assertTrue(row["created_at"])
         self.assertTrue(row["updated_at"])
         expected_items = [
-            self._snapshot_for(self.prod_a_public1),
-            self._snapshot_for(self.prod_a_public2),
+            {
+                "product_id": self.prod_a_public1,
+                "name": "Produit Public Alpha",
+                "quantity": 1,
+            },
+            {
+                "product_id": self.prod_a_public2,
+                "name": "Service Public Alpha",
+                "quantity": 1,
+            },
         ]
-        self.assertEqual(json.loads(row["requested_items"]), expected_items)
+        self.assertEqual(json.loads(row["requested_items_json"]), expected_items)
+        self.assertEqual(
+            row["requested_items"],
+            "1 × Produit Public Alpha ; 1 × Service Public Alpha",
+        )
 
-        # L'instantané ne doit pas suivre les modifications ultérieures du catalogue.
+        # Le libellé enregistré ne doit pas suivre les modifications ultérieures du catalogue.
         self.execute(
             "UPDATE products SET name = 'Produit Modifié', price = 9999 WHERE id = ?",
             (self.prod_a_public1,),
         )
-        snapshot_after = json.loads(
-            self.query_one(
-                "SELECT requested_items FROM quote_requests WHERE id = ?", (row["id"],)
-            )["requested_items"]
+        row_after = self.query_one(
+            "SELECT requested_items, requested_items_json FROM quote_requests WHERE id = ?",
+            (row["id"],),
         )
-        self.assertEqual(snapshot_after, expected_items)
-        self.assertEqual(snapshot_after[0]["name"], "Produit Public Alpha")
-        self.assertEqual(snapshot_after[0]["price"], 1500)
+        self.assertEqual(json.loads(row_after["requested_items_json"]), expected_items)
+        self.assertEqual(
+            row_after["requested_items"],
+            "1 × Produit Public Alpha ; 1 × Service Public Alpha",
+        )
+        self.assertNotIn("price", expected_items[0])
 
         log = self.query_one(
             "SELECT * FROM activity_log WHERE entity = 'demande_devis' AND entity_id = ?",
@@ -1243,6 +1263,8 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(log["user_name"], "Visiteur")
         self.assertEqual(log["action"], "creation")
         self.assertIn(str(row["id"]), log["details"])
+        self.assertEqual(self.mail_mock.call_count, 1)
+        self.assertEqual(self.mail_mock.call_args.args[0], "contact@entreprise.test")
 
         resp = anon.get("/entreprise/alpha-services/merci")
         self.assertEqual(resp.status_code, 200)
@@ -1274,6 +1296,7 @@ class AcquisitionTests(unittest.TestCase):
             )["n"],
             5,
         )
+        self.assertEqual(self.mail_mock.call_count, 5)
         resp = self.post(
             anon,
             path,
@@ -1288,6 +1311,7 @@ class AcquisitionTests(unittest.TestCase):
             )["n"],
             5,
         )
+        self.assertEqual(self.mail_mock.call_count, 5)
         resp = self.post(
             anon,
             path,
@@ -1298,6 +1322,7 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(
             self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 6
         )
+        self.assertEqual(self.mail_mock.call_count, 6)
 
         # Formulaire désactivé : page publique sans formulaire, POST et merci en 404.
         self.execute(
@@ -1331,9 +1356,305 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(
             self.query_one("SELECT COUNT(*) AS n FROM email_outbox")["n"], 0
         )
-        mail_mock.assert_not_called()
-        acq_mail_mock.assert_not_called()
-        smtp_mock.assert_not_called()
+        self.assertEqual(self.mail_mock.call_count, 6)
+        self.assertEqual(
+            [call.args[0] for call in self.mail_mock.call_args_list],
+            ["contact@entreprise.test"] * 6,
+        )
+        self.smtp_mock.assert_not_called()
+
+    # ------------------------------------------------------------------
+    # 8b. Notification : destinataire, contenu, Host falsifié, injection
+    # ------------------------------------------------------------------
+    def test_public_request_notification_recipient_content_and_falsified_host(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-notif",
+            selected_products=(self.prod_a_public1,),
+            email="contact@alpha.test",
+        )
+        self._configure_profile(
+            self.company_b,
+            "beta-notif",
+            selected_products=(self.prod_b_public,),
+            email="contact@beta.test",
+        )
+        self.mail_mock.reset_mock()
+        anon = self.app.test_client()
+        self.assertEqual(anon.get("/entreprise/alpha-notif").status_code, 200)
+        self.token(anon)
+        cookie = anon.get_cookie("faktupro_session")
+        self.assertIsNotNone(cookie)
+        anon.set_cookie(
+            "faktupro_session",
+            cookie.value,
+            domain="attaquant.example",
+            origin_only=False,
+        )
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-notif/demande",
+            self._public_payload(
+                message="Besoin urgent de 10 pièces.",
+                product_ids=[str(self.prod_a_public1)],
+            ),
+            headers={"Host": "attaquant.example"},
+            environ_base={"REMOTE_ADDR": "10.2.0.1"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            resp.headers.get("Location"), "/entreprise/alpha-notif/merci"
+        )
+        row = self.query_one("SELECT * FROM quote_requests")
+        self.assertIsNotNone(row)
+        self.mail_mock.assert_called_once()
+        to_email, subject, body = self.mail_mock.call_args.args
+        self.assertEqual(to_email, "contact@alpha.test")
+        self.assertNotEqual(to_email, "awa@example.test")
+        self.assertNotEqual(to_email, "contact@beta.test")
+        self.assertIn("Nouvelle demande de devis sur votre page publique", subject)
+        self.assertNotIn("\r", subject)
+        self.assertNotIn("\n", subject)
+        for expected in (
+            "Awa Ndiaye",
+            "Société Awa",
+            "+221 76 123 45 67",
+            "awa@example.test",
+            "Produit Public Alpha",
+            "Besoin urgent de 10 pièces.",
+            f"{APP_URL}/demandes-devis/{row['id']}",
+        ):
+            self.assertIn(expected, body)
+        self.assertNotIn("attaquant.example", body)
+        self.assertNotIn("http://localhost", body)
+        self.assertNotIn("contact@beta.test", f"{to_email} {subject} {body}")
+        self.smtp_mock.assert_not_called()
+
+    def test_public_request_notification_falls_back_to_company_email_and_skips_when_none(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-fallback",
+            selected_products=(self.prod_a_public1,),
+            email="",
+        )
+        self.execute(
+            "INSERT OR REPLACE INTO settings (company_id, key, value) "
+            "VALUES (?, 'company_email', ?)",
+            (self.company_a, "direction@alpha.test"),
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-fallback/demande",
+            self._public_payload(),
+            environ_base={"REMOTE_ADDR": "10.2.0.2"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.mail_mock.assert_called_once()
+        self.assertEqual(self.mail_mock.call_args.args[0], "direction@alpha.test")
+
+        self.execute(
+            "DELETE FROM settings WHERE company_id = ? AND key = 'company_email'",
+            (self.company_a,),
+        )
+        self.mail_mock.reset_mock()
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-fallback/demande",
+            self._public_payload(name="Prospect Sans Adresse"),
+            environ_base={"REMOTE_ADDR": "10.2.0.3"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            resp.headers.get("Location"), "/entreprise/alpha-fallback/merci"
+        )
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 2
+        )
+        self.mail_mock.assert_not_called()
+
+    def test_public_request_notification_failure_keeps_request_and_thank_you(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-fail",
+            selected_products=(self.prod_a_public1,),
+            email="contact@alpha.test",
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+
+        self.mail_mock.return_value = False
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-fail/demande",
+            self._public_payload(name="Prospect Retour Faux"),
+            environ_base={"REMOTE_ADDR": "10.2.0.4"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers.get("Location"), "/entreprise/alpha-fail/merci")
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 1
+        )
+        self.mail_mock.assert_called_once()
+
+        self.mail_mock.reset_mock()
+        self.mail_mock.side_effect = RuntimeError("SMTP indisponible")
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-fail/demande",
+            self._public_payload(name="Prospect Exception"),
+            environ_base={"REMOTE_ADDR": "10.2.0.5"},
+            follow_redirects=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        thanks = body(resp)
+        self.assertIn("Merci, votre demande a bien été envoyée.", thanks)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 2
+        )
+        self.mail_mock.assert_called_once()
+        self.assertEqual(self.mail_mock.call_args.args[0], "contact@alpha.test")
+
+    def test_public_request_no_notification_for_rejected_or_limited_requests(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-rejets",
+            selected_products=(self.prod_a_public1,),
+            email="contact@alpha.test",
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+        path = "/entreprise/alpha-rejets/demande"
+
+        resp = self.post(
+            anon,
+            path,
+            self._public_payload(website="https://robot.example"),
+            environ_base={"REMOTE_ADDR": "10.2.1.1"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 0
+        )
+        self.mail_mock.assert_not_called()
+
+        resp = self.post(
+            anon,
+            path,
+            self._public_payload(name=""),
+            environ_base={"REMOTE_ADDR": "10.2.1.2"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 0
+        )
+        self.mail_mock.assert_not_called()
+
+        for idx in range(5):
+            resp = self.post(
+                anon,
+                path,
+                self._public_payload(name=f"Prospect Limite {idx + 1}"),
+                environ_base={"REMOTE_ADDR": "10.2.1.3"},
+            )
+            self.assertEqual(resp.status_code, 302)
+        self.assertEqual(self.mail_mock.call_count, 5)
+        resp = self.post(
+            anon,
+            path,
+            self._public_payload(name="Prospect Bloqué"),
+            environ_base={"REMOTE_ADDR": "10.2.1.3"},
+        )
+        self.assertEqual(resp.status_code, 429)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 5
+        )
+        self.assertEqual(self.mail_mock.call_count, 5)
+
+        self.mail_mock.reset_mock()
+        self.execute(
+            "UPDATE public_profiles SET accept_requests = 0 WHERE company_id = ?",
+            (self.company_a,),
+        )
+        resp = self.post(
+            anon,
+            path,
+            self._public_payload(name="Prospect Désactivé"),
+            environ_base={"REMOTE_ADDR": "10.2.1.4"},
+        )
+        self.assertEqual(resp.status_code, 404)
+        self.mail_mock.assert_not_called()
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 5
+        )
+
+    def test_public_request_notification_sanitizes_header_injection(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-crlf",
+            selected_products=(self.prod_a_public1,),
+            email="contact@alpha.test",
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-crlf/demande",
+            self._public_payload(
+                name="Awa\r\nBcc: pirate@example.test",
+                company="Société\r\nX-Injection: 1",
+                message="Bonjour\r\nLigne 2",
+            ),
+            environ_base={"REMOTE_ADDR": "10.2.2.1"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        row = self.query_one("SELECT * FROM quote_requests")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["name"], "Awa Bcc: pirate@example.test")
+        self.assertEqual(row["company"], "Société X-Injection: 1")
+        self.mail_mock.assert_called_once()
+        to_email, subject, body = self.mail_mock.call_args.args
+        self.assertEqual(to_email, "contact@alpha.test")
+        self.assertNotIn("\r", subject)
+        self.assertNotIn("\n", subject)
+        header_block = body.split("Message :", 1)[0]
+        self.assertNotIn("\r", header_block)
+        self.assertNotIn("\nBcc:", body)
+        self.assertIn("Prospect : Awa Bcc: pirate@example.test\n", body)
+        self.assertIn("Entreprise : Société X-Injection: 1\n", body)
+
+    def test_public_form_displays_data_use_information_and_privacy_link(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-privacy",
+            selected_products=(self.prod_a_public1,),
+            email="contact@alpha.test",
+        )
+        anon = self.app.test_client()
+        resp = anon.get("/entreprise/alpha-privacy")
+        self.assertEqual(resp.status_code, 200)
+        text = body(resp)
+        self.assertIn(
+            "Les informations saisies dans ce formulaire sont reçues uniquement par Entreprise Alpha "
+            "(et traitées techniquement par la plateforme Reglano éditée par WATEX TELECOM) "
+            "afin de vous répondre concernant votre demande de devis.",
+            text,
+        )
+        self.assertIn(
+            "Elles sont utilisées exclusivement pour vous recontacter au sujet de votre demande de devis.",
+            text,
+        )
+        self.assertIn(
+            '<a class="link" href="/confidentialite">Consulter la politique de confidentialité</a>',
+            text,
+        )
+        self.assertIn(
+            "Votre demande est transmise à Entreprise Alpha, qui peut être notifiée par e-mail afin de vous répondre.",
+            text,
+        )
+        self.assertNotIn("Aucun e-mail automatique n'est envoyé", text)
+        self.assertEqual(anon.get("/confidentialite").status_code, 200)
 
     # ------------------------------------------------------------------
     # 9. Boîte privée : rôles, recherche, statut, note, isolation, menu
@@ -1957,6 +2278,606 @@ class AcquisitionTests(unittest.TestCase):
         )
 
     # ------------------------------------------------------------------
+    # 11b. Lot 2 : quantités par produit demandé
+    # ------------------------------------------------------------------
+    def test_public_request_quantities_valid_json_readable_and_notification(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-quantites",
+            selected_products=(self.prod_a_public1, self.prod_a_public2),
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+        page = anon.get("/entreprise/alpha-quantites")
+        self.assertEqual(page.status_code, 200)
+        page_text = body(page)
+        self.assertIn(f'name="qty_{self.prod_a_public1}"', page_text)
+        self.assertIn(f'name="qty_{self.prod_a_public2}"', page_text)
+        self.assertIn('min="1"', page_text)
+        self.assertIn('max="10000"', page_text)
+
+        payload = self._public_payload(
+            product_ids=[str(self.prod_a_public1), str(self.prod_a_public2)],
+            source="qr",
+        )
+        payload[f"qty_{self.prod_a_public1}"] = "5"
+        resp = self.post(
+            anon,
+            "/entreprise/alpha-quantites/demande",
+            payload,
+            environ_base={"REMOTE_ADDR": "10.3.0.1"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            resp.headers.get("Location"), "/entreprise/alpha-quantites/merci"
+        )
+        row = self.query_one("SELECT * FROM quote_requests ORDER BY id DESC LIMIT 1")
+        self.assertIsNotNone(row)
+        self.assertEqual(
+            row["requested_items"],
+            "5 × Produit Public Alpha ; 1 × Service Public Alpha",
+        )
+        expected = [
+            {
+                "product_id": self.prod_a_public1,
+                "name": "Produit Public Alpha",
+                "quantity": 5,
+            },
+            {
+                "product_id": self.prod_a_public2,
+                "name": "Service Public Alpha",
+                "quantity": 1,
+            },
+        ]
+        self.assertEqual(json.loads(row["requested_items_json"]), expected)
+        self.assertEqual(acquisition.get_request_items_list(row), expected)
+        self.assertEqual(self.mail_mock.call_count, 1)
+        mail_body = self.mail_mock.call_args.args[2]
+        self.assertIn("5 × Produit Public Alpha", mail_body)
+        self.assertIn("1 × Service Public Alpha", mail_body)
+
+    def test_public_request_invalid_quantities_rejected_without_insert_or_email(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-quantites-invalides",
+            selected_products=(self.prod_a_public1,),
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+        path = "/entreprise/alpha-quantites-invalides/demande"
+        for index, bad_quantity in enumerate(("0", "-3", "2.5", "abc", "10001")):
+            payload = self._public_payload()
+            payload[f"qty_{self.prod_a_public1}"] = bad_quantity
+            resp = self.post(
+                anon,
+                path,
+                payload,
+                environ_base={"REMOTE_ADDR": f"10.3.1.{index + 1}"},
+            )
+            self.assertEqual(resp.status_code, 200, bad_quantity)
+            self.assertIn(
+                "Merci d'indiquer une quantité entière valide pour chaque produit choisi.",
+                body(resp),
+                bad_quantity,
+            )
+            self.assertEqual(
+                self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"],
+                0,
+                bad_quantity,
+            )
+        self.mail_mock.assert_not_called()
+
+    def test_prepare_quote_quantities_catalog_prices_deleted_product_and_double_post(self):
+        self._configure_profile(
+            self.company_a,
+            "alpha-devis-lignes",
+            selected_products=(self.prod_a_public1, self.prod_a_public2),
+        )
+        anon = self.app.test_client()
+        self.token(anon)
+
+        def submit_request(ip, product_ids, quantities):
+            payload = self._public_payload(product_ids=product_ids)
+            for product_id, quantity in quantities.items():
+                payload[f"qty_{product_id}"] = str(quantity)
+            return self.post(
+                anon,
+                "/entreprise/alpha-devis-lignes/demande",
+                payload,
+                environ_base={"REMOTE_ADDR": ip},
+            )
+
+        resp = submit_request(
+            "10.3.2.1",
+            [str(self.prod_a_public1), str(self.prod_a_public2)],
+            {self.prod_a_public1: 5, self.prod_a_public2: 2},
+        )
+        self.assertEqual(resp.status_code, 302)
+        req_id = self.query_one(
+            "SELECT id FROM quote_requests ORDER BY id DESC LIMIT 1"
+        )["id"]
+
+        cur = self._conn.execute(
+            "INSERT INTO clients (company_id, name, company, email, phone, city) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                self.company_a,
+                "Client Existant",
+                "Existant SARL",
+                "existant@example.test",
+                "+221 77 222 22 22",
+                "Dakar",
+            ),
+        )
+        client_a = cur.lastrowid
+        self._conn.commit()
+        # Prix actuel du catalogue différent de tout instantané antérieur.
+        self.execute(
+            "UPDATE products SET price = 2000 WHERE id = ?", (self.prod_a_public1,)
+        )
+        stock_before = {
+            row["id"]: row["stock"]
+            for row in self.query_all("SELECT id, stock FROM products")
+        }
+        admin = self.admin_a
+        resp = admin.get(f"/demandes-devis/{req_id}/preparer")
+        self.assertEqual(resp.status_code, 200)
+        form_html = body(resp)
+        for expected in (
+            'value="Produit Public Alpha"',
+            'value="Service Public Alpha"',
+            'value="5"',
+            'value="2"',
+            f'value="{amount_input_value(2000, "XOF")}"',
+            f'value="{amount_input_value(5000, "XOF")}"',
+        ):
+            self.assertIn(expected, form_html)
+
+        invalid_payload = {
+            "client_id": str(client_a),
+            "product_id": [str(self.prod_a_public1), str(self.prod_a_public2)],
+            "description": ["Produit Public Alpha", "Service Public Alpha"],
+            "quantity": ["0", "2.5"],
+            "unit_price": ["abc", "-10"],
+            "tax_rate": "18",
+            "notes": "",
+        }
+        resp = self.post(
+            admin, f"/demandes-devis/{req_id}/preparer", invalid_payload
+        )
+        self.assertEqual(resp.status_code, 200)
+        errors_text = body(resp)
+        self.assertIn("Quantité invalide", errors_text)
+        self.assertIn("Prix unitaire invalide", errors_text)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quotes")["n"], 0
+        )
+        request_row = self.query_one(
+            "SELECT status, quote_id FROM quote_requests WHERE id = ?", (req_id,)
+        )
+        self.assertEqual(request_row["status"], "new")
+        self.assertIsNone(request_row["quote_id"])
+
+        valid_payload = {
+            "client_id": str(client_a),
+            "product_id": [str(self.prod_a_public1), str(self.prod_a_public2)],
+            "description": ["Produit Public Alpha", "Service Public Alpha"],
+            "quantity": ["5", "2"],
+            "unit_price": [
+                amount_input_value(2000, "XOF"),
+                amount_input_value(5000, "XOF"),
+            ],
+            "tax_rate": "18",
+            "notes": "Notes multi-lignes",
+            "total": "1",
+            "line_total": "1",
+        }
+        resp = self.post(admin, f"/demandes-devis/{req_id}/preparer", valid_payload)
+        self.assertEqual(resp.status_code, 302)
+        quote_location = resp.headers.get("Location", "")
+        self.assertTrue(quote_location.startswith("/devis/"))
+        quotes = self.query_all("SELECT * FROM quotes ORDER BY id")
+        self.assertEqual(len(quotes), 1)
+        quote = quotes[0]
+        self.assertEqual(quote["status"], "draft")
+        self.assertEqual(quote["client_id"], client_a)
+        self.assertEqual(quote["subtotal"], 20000)
+        self.assertEqual(quote["tax_rate"], 18.0)
+        self.assertEqual(quote["tax_amount"], 3600)
+        self.assertEqual(quote["total"], 23600)
+        self.assertEqual(quote["notes"], "Notes multi-lignes")
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM clients")["n"], 1
+        )
+        items = self.query_all(
+            "SELECT * FROM quote_items WHERE quote_id = ? ORDER BY position",
+            (quote["id"],),
+        )
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["product_id"], self.prod_a_public1)
+        self.assertEqual(items[0]["quantity"], 5)
+        self.assertEqual(items[0]["unit_price"], 2000)
+        self.assertEqual(items[0]["line_total"], 10000)
+        self.assertEqual(items[1]["product_id"], self.prod_a_public2)
+        self.assertEqual(items[1]["quantity"], 2)
+        self.assertEqual(items[1]["unit_price"], 5000)
+        self.assertEqual(items[1]["line_total"], 10000)
+        request_row = self.query_one(
+            "SELECT status, quote_id, client_id FROM quote_requests WHERE id = ?",
+            (req_id,),
+        )
+        self.assertEqual(request_row["status"], "quote_preparing")
+        self.assertEqual(request_row["quote_id"], quote["id"])
+        self.assertEqual(request_row["client_id"], client_a)
+        stock_after = {
+            row["id"]: row["stock"]
+            for row in self.query_all("SELECT id, stock FROM products")
+        }
+        self.assertEqual(stock_after, stock_before)
+        for table in ("invoices", "payments", "stock_movements"):
+            self.assertEqual(
+                self.query_one(f"SELECT COUNT(*) AS n FROM {table}")["n"], 0, table
+            )
+
+        resp = self.post(
+            admin, f"/demandes-devis/{req_id}/preparer", valid_payload,
+            follow_redirects=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("déjà été préparé", body(resp))
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quotes")["n"], 1
+        )
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_items")["n"], 2
+        )
+
+        # Produit supprimé du catalogue : ligne libre conservée, aucune erreur 500.
+        resp = submit_request(
+            "10.3.2.2",
+            [str(self.prod_a_public2)],
+            {self.prod_a_public2: 3},
+        )
+        self.assertEqual(resp.status_code, 302)
+        deleted_req_id = self.query_one(
+            "SELECT id FROM quote_requests ORDER BY id DESC LIMIT 1"
+        )["id"]
+        self.execute("DELETE FROM products WHERE id = ?", (self.prod_a_public2,))
+        resp = admin.get(f"/demandes-devis/{deleted_req_id}/preparer")
+        self.assertEqual(resp.status_code, 200)
+        deleted_form = body(resp)
+        self.assertIn('value="Service Public Alpha"', deleted_form)
+        self.assertIn('value="3"', deleted_form)
+        resp = self.post(
+            admin,
+            f"/demandes-devis/{deleted_req_id}/preparer",
+            {
+                "client_id": str(client_a),
+                "description": ["Service Public Alpha"],
+                "quantity": ["3"],
+                "unit_price": ["5000"],
+                "tax_rate": "18",
+                "notes": "",
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.headers.get("Location", "").startswith("/devis/"))
+        deleted_quote = self.query_one(
+            "SELECT * FROM quotes WHERE id = ?",
+            (deleted_req_id and self.query_one(
+                "SELECT quote_id FROM quote_requests WHERE id = ?", (deleted_req_id,)
+            )["quote_id"],),
+        )
+        deleted_item = self.query_one(
+            "SELECT * FROM quote_items WHERE quote_id = ? AND position = 0",
+            (deleted_quote["id"],),
+        )
+        self.assertIsNone(deleted_item["product_id"])
+        self.assertEqual(deleted_item["description"], "Service Public Alpha")
+        self.assertEqual(deleted_item["quantity"], 3)
+        self.assertEqual(deleted_item["unit_price"], 5000)
+
+    def test_probable_duplicates_private_only_and_company_scoped(self):
+        req1 = self._insert_request(
+            self.company_a,
+            name="Contact Un",
+            email="Contact@Example.TEST ",
+            phone="+221 77 123 45 67",
+            status="new",
+        )
+        req2 = self._insert_request(
+            self.company_a,
+            name="Contact Deux",
+            email=" contact@example.test",
+            phone="+221 78 999 99 99",
+            status="contacted",
+        )
+        req3 = self._insert_request(
+            self.company_a,
+            name="Contact Trois",
+            email="autre@example.test",
+            phone="221-77-123-45-67",
+            status="won",
+        )
+        req_b = self._insert_request(
+            self.company_b,
+            name="Contact Beta",
+            email="contact@example.test",
+            phone="+221 77 123 45 67",
+            status="new",
+        )
+        before = {
+            row["id"]: (row["status"], row["quote_id"], row["internal_note"])
+            for row in self.query_all("SELECT * FROM quote_requests ORDER BY id")
+        }
+
+        admin = self.admin_a
+        resp = admin.get("/demandes-devis")
+        self.assertEqual(resp.status_code, 200)
+        inbox = body(resp)
+        self.assertIn("Doublon possible", inbox)
+        self.assertEqual(inbox.count("Doublon possible"), 3)
+        self.assertNotIn(f"/demandes-devis/{req_b}", inbox)
+
+        resp = admin.get(f"/demandes-devis/{req1}")
+        self.assertEqual(resp.status_code, 200)
+        detail = body(resp)
+        self.assertIn("Doublon probable", detail)
+        self.assertIn("même e-mail ou même téléphone", detail)
+        self.assertIn("2 autres demandes", detail)
+        self.assertIn(f'href="/demandes-devis/{req2}"', detail)
+        self.assertIn(f'href="/demandes-devis/{req3}"', detail)
+        self.assertNotIn(f"/demandes-devis/{req_b}", detail)
+
+        admin_b = self.admin_b
+        resp = admin_b.get("/demandes-devis")
+        self.assertEqual(resp.status_code, 200)
+        b_inbox = body(resp)
+        self.assertIn("Contact Beta", b_inbox)
+        self.assertNotIn("Doublon possible", b_inbox)
+        resp = admin_b.get(f"/demandes-devis/{req_b}")
+        self.assertEqual(resp.status_code, 200)
+        b_detail = body(resp)
+        self.assertNotIn("Doublon probable", b_detail)
+        self.assertNotIn("Doublon", b_detail)
+        self.assertNotIn(f"/demandes-devis/{req1}", b_detail)
+
+        after = {
+            row["id"]: (row["status"], row["quote_id"], row["internal_note"])
+            for row in self.query_all("SELECT * FROM quote_requests ORDER BY id")
+        }
+        self.assertEqual(after, before)
+        self.assertEqual(
+            self.query_one("SELECT COUNT(*) AS n FROM quote_requests")["n"], 4
+        )
+
+        self._configure_profile(
+            self.company_a,
+            "alpha-contacts",
+            selected_products=(self.prod_a_public1,),
+        )
+        anon = self.app.test_client()
+        resp = anon.get("/entreprise/alpha-contacts")
+        self.assertEqual(resp.status_code, 200)
+        public_html = body(resp)
+        self.assertNotIn("doublon", public_html.lower())
+        self.assertNotIn("Contact Un", public_html)
+        self.assertNotIn("Contact Beta", public_html)
+
+    def test_migration_and_backups_for_old_and_new_requested_items(self):
+        old_schema = subprocess.run(
+            ["git", "-C", str(ROOT), "show", "origin/master:faktupro/schema.sql"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        self.assertNotIn("requested_items_json", old_schema)
+        old_path = os.path.join(self._tmp.name, "old_requests.sqlite")
+        old_items = json.dumps(
+            [{"product_id": 1, "name": "Ancien Produit", "unit": "pièce", "price": 500}],
+            ensure_ascii=False,
+        )
+        conn = sqlite3.connect(old_path)
+        try:
+            conn.executescript("BEGIN;\n" + old_schema + "\nCOMMIT;")
+            conn.execute(
+                "INSERT INTO companies (name, slug, base_currency) "
+                "VALUES ('Ancienne SARL', 'ancienne-sarl', 'XOF')"
+            )
+            conn.execute(
+                "INSERT INTO quote_requests "
+                "(company_id, name, email, phone, message, requested_items) "
+                "VALUES (1, 'Ancien Prospect', 'ancien@example.test', "
+                "'+221 77 000 00 00', 'Ancien message', ?)",
+                (old_items,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        old_backup_dir = os.path.join(self._tmp.name, "backups_old")
+        with self.app.app_context():
+            old_backup = backups.create_backup(
+                database_path=old_path, backup_dir=old_backup_dir, key="cle-test"
+            )
+
+        conn = sqlite3.connect(old_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            before_cols = [
+                row["name"] for row in conn.execute("PRAGMA table_info(quote_requests)")
+            ]
+            self.assertNotIn("requested_items_json", before_cols)
+            db_module._ensure_columns(conn)
+            conn.commit()
+            after_cols = {
+                row["name"]: row
+                for row in conn.execute("PRAGMA table_info(quote_requests)")
+            }
+            self.assertIn("requested_items_json", after_cols)
+            self.assertEqual(int(after_cols["requested_items_json"]["notnull"]), 0)
+            self.assertIsNone(after_cols["requested_items_json"]["dflt_value"])
+            row = conn.execute(
+                "SELECT * FROM quote_requests WHERE name = 'Ancien Prospect'"
+            ).fetchone()
+            self.assertEqual(row["requested_items"], old_items)
+            self.assertIsNone(row["requested_items_json"])
+            self.assertEqual(acquisition.get_request_items_list(row), [])
+        finally:
+            conn.close()
+
+        restored_old = os.path.join(self._tmp.name, "restored_old.sqlite")
+        with self.app.app_context():
+            backups.restore_backup(
+                old_backup["path"],
+                target_path=restored_old,
+                key="cle-test",
+                safety_copy=False,
+            )
+        conn = sqlite3.connect(restored_old)
+        conn.row_factory = sqlite3.Row
+        try:
+            restored_cols = [
+                row["name"] for row in conn.execute("PRAGMA table_info(quote_requests)")
+            ]
+            self.assertNotIn("requested_items_json", restored_cols)
+            db_module._ensure_columns(conn)
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quote_requests WHERE name = 'Ancien Prospect'"
+            ).fetchone()
+            self.assertEqual(row["requested_items"], old_items)
+            self.assertIsNone(row["requested_items_json"])
+        finally:
+            conn.close()
+
+        new_items = [
+            {"product_id": 1, "name": "Produit Quantité", "quantity": 7}
+        ]
+        req_id = self._insert_request(
+            self.company_a,
+            name="Prospect Quantités",
+            requested_items="7 × Produit Quantité",
+            requested_items_json=json.dumps(new_items, ensure_ascii=False),
+        )
+        new_backup_dir = os.path.join(self._tmp.name, "backups_new")
+        with self.app.app_context():
+            new_backup = backups.create_backup(
+                database_path=self.db_path, backup_dir=new_backup_dir, key="cle-test"
+            )
+        restored_new = os.path.join(self._tmp.name, "restored_new.sqlite")
+        with self.app.app_context():
+            backups.restore_backup(
+                new_backup["path"],
+                target_path=restored_new,
+                key="cle-test",
+                safety_copy=False,
+            )
+        conn = sqlite3.connect(restored_new)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT * FROM quote_requests WHERE id = ?", (req_id,)
+            ).fetchone()
+            self.assertEqual(row["requested_items"], "7 × Produit Quantité")
+            self.assertEqual(json.loads(row["requested_items_json"]), new_items)
+            self.assertEqual(acquisition.get_request_items_list(row), new_items)
+        finally:
+            conn.close()
+
+        class FakeCursor:
+            def __init__(self, statements):
+                self.statements = statements
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, sql, params=None):
+                self.statements.append(("execute", sql, params))
+
+            def executemany(self, sql, rows):
+                self.statements.append(("executemany", sql, list(rows)))
+
+        class FakeConn:
+            def __init__(self, statements):
+                self.statements = statements
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def cursor(self):
+                return FakeCursor(self.statements)
+
+            def commit(self):
+                pass
+
+        def quote_request_inserts(payload_obj):
+            statements = []
+            fake_psycopg = mock.Mock()
+            fake_psycopg.connect.return_value = FakeConn(statements)
+            with mock.patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+                backups._pg_restore_payload("postgresql://test/neon", payload_obj)
+            return [
+                (sql, rows)
+                for kind, sql, rows in statements
+                if kind == "executemany" and sql.startswith('INSERT INTO "quote_requests"')
+            ]
+
+        base_tables = {
+            "users": {"columns": ["id", "name"], "rows": [[1, "Admin"]]},
+            "companies": {"columns": ["id", "name"], "rows": [[1, "Entreprise"]]},
+            "invoices": {"columns": ["id"], "rows": []},
+            "schema_migrations": {"columns": ["version"], "rows": [[2]]},
+        }
+        old_columns = [
+            "id", "company_id", "name", "email", "phone", "message",
+            "requested_items", "source", "status", "created_at", "updated_at",
+        ]
+        old_row = [
+            1, 1, "Ancien", "ancien@example.test", "+221770000000", "Bonjour",
+            old_items, "web", "new", "2026-12-27 10:00:00", "2026-12-27 10:00:00",
+        ]
+        new_columns = old_columns[:7] + ["requested_items_json"] + old_columns[7:]
+        new_row = old_row[:7] + [
+            json.dumps(new_items, ensure_ascii=False)
+        ] + old_row[7:]
+        old_payload = {
+            "format": "faktupro-pg-v1",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "tables": {
+                **base_tables,
+                "quote_requests": {"columns": old_columns, "rows": [old_row]},
+            },
+        }
+        new_payload = {
+            "format": "faktupro-pg-v1",
+            "created_at": "2026-12-27T10:00:00+00:00",
+            "tables": {
+                **base_tables,
+                "quote_requests": {"columns": new_columns, "rows": [new_row]},
+            },
+        }
+        old_inserts = quote_request_inserts(old_payload)
+        self.assertEqual(len(old_inserts), 1)
+        self.assertNotIn('"requested_items_json"', old_inserts[0][0])
+        self.assertEqual([list(row) for row in old_inserts[0][1]], [old_row])
+        new_inserts = quote_request_inserts(new_payload)
+        self.assertEqual(len(new_inserts), 1)
+        self.assertIn('"requested_items_json"', new_inserts[0][0])
+        self.assertEqual([list(row) for row in new_inserts[0][1]], [new_row])
+        restored_row = dict(zip(new_columns, new_inserts[0][1][0]))
+        self.assertEqual(
+            json.loads(restored_row["requested_items_json"])[0]["quantity"], 7
+        )
+
+    # ------------------------------------------------------------------
     # 12. Sécurité des gabarits, CSP, navigation, CSS et encodage
     # ------------------------------------------------------------------
     def test_templates_csp_navigation_css_and_encoding(self):
@@ -2006,6 +2927,10 @@ class AcquisitionTests(unittest.TestCase):
 
         company_tpl = (templates_dir / "public_site/company.html").read_text(encoding="utf-8")
         self.assertIn("url_for('acquisition.public_request', slug=profile.slug)", company_tpl)
+        self.assertIn("url_for('main.legal_privacy')", company_tpl)
+        self.assertIn("Les informations saisies dans ce formulaire sont reçues uniquement par", company_tpl)
+        self.assertIn("Consulter la politique de confidentialité", company_tpl)
+        self.assertNotIn("Aucun e-mail automatique", company_tpl)
         self.assertIn('name="website"', company_tpl)
         ma_page = (templates_dir / "acquisition/ma_page_publique.html").read_text(encoding="utf-8")
         self.assertIn('name="profile_flags_present"', ma_page)
@@ -2050,7 +2975,8 @@ class AcquisitionTests(unittest.TestCase):
         self.assertNotIn("request.host_url", module_text)
         self.assertNotIn("_external", module_text)
         self.assertNotIn("reglano.com", module_text.lower())
-        self.assertNotIn("send_email", module_text)
+        self.assertIn("from .emails import app_base_url, send_email", module_text)
+        self.assertIn("send_email(recipient, subject, body)", module_text)
         self.assertIn("app_base_url()", module_text)
         self.assertIn("segno.make", module_text)
 

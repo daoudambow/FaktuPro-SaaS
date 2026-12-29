@@ -23,7 +23,7 @@ from flask import (
 from .currency import amount_input_value, currency_decimals
 from .db import get_db
 from .decorators import admin_required, commercial_write_required, login_required
-from .emails import app_base_url
+from .emails import app_base_url, send_email
 from .quotes import create_draft_quote
 from .utils import (
     active_currency_code,
@@ -99,6 +99,13 @@ PER_PAGE_INBOX = 15
 PUBLIC_REQUESTS_PER_HOUR = 5
 
 MAX_PUBLIC_PRODUCTS = 20
+MAX_REQUEST_QUANTITY = 10_000
+MAX_PREPARED_QUOTE_LINES = 20
+REQUEST_QUANTITY_ERROR = (
+    "Merci d'indiquer une quantité entière valide pour chaque produit choisi."
+)
+DUPLICATE_SCAN_LIMIT = 500
+DUPLICATE_DETAIL_LIMIT = 5
 MAX_PROFILE_HEADLINE = 160
 MAX_PROFILE_DESCRIPTION = 2000
 MAX_PROFILE_CITY = 80
@@ -345,6 +352,66 @@ def _parse_requested_items(raw) -> list[dict]:
     return items
 
 
+def get_request_items_list(record) -> list[dict]:
+    """Liste fiable des produits demandés avec quantité (nouveau format JSON)."""
+    if record is None:
+        return []
+    try:
+        raw = record["requested_items_json"]
+    except (KeyError, IndexError, TypeError):
+        raw = None
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    items: list[dict] = []
+    for entry in parsed:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        quantity = entry.get("quantity")
+        if not isinstance(name, str):
+            continue
+        name = clean_line(name, 240)
+        if not name:
+            continue
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            continue
+        product_id = entry.get("product_id")
+        if isinstance(product_id, bool) or not isinstance(product_id, int) or product_id <= 0:
+            product_id = None
+        items.append(
+            {
+                "product_id": product_id,
+                "name": name,
+                "quantity": quantity,
+            }
+        )
+    return items
+
+
+def _format_requested_items_text(items: list[dict]) -> str:
+    return " ; ".join(f"{item['quantity']} × {item['name']}" for item in items)
+
+
+def _request_contact_keys(email, phone) -> tuple[str, str]:
+    email_key = str(email or "").strip().lower()
+    digits = re.sub(r"[^0-9]", "", str(phone or ""))
+    phone_key = digits if len(digits) >= 8 else ""
+    return email_key, phone_key
+
+
+def _request_contacts_match(first: tuple[str, str], second: tuple[str, str]) -> bool:
+    return bool(
+        (first[0] and first[0] == second[0])
+        or (first[1] and first[1] == second[1])
+    )
+
+
 def _client_form_defaults() -> dict:
     return {
         "name": "",
@@ -424,12 +491,21 @@ def _parse_public_request(form, profile) -> tuple[dict, list[dict], dict]:
             if row is None:
                 errors["products"] = "Un produit sélectionné n'est plus disponible."
                 break
+            raw_quantity = str(form.get(f"qty_{product_id}") or "").strip()
+            if raw_quantity:
+                quantity = parse_int(raw_quantity, 1, MAX_REQUEST_QUANTITY)
+                if quantity is None:
+                    errors["quantities"] = REQUEST_QUANTITY_ERROR
+                    break
+            else:
+                quantity = 1
             snapshots.append(
                 {
                     "product_id": int(row["id"]),
                     "name": row["name"],
                     "unit": row["unit"],
                     "price": int(row["price"]),
+                    "quantity": quantity,
                 }
             )
 
@@ -660,6 +736,91 @@ def public_profile(slug: str):
     return _render_public_profile(profile, products, source=source)
 
 
+def _notification_recipient(db, profile) -> str:
+    """Destinataire unique : contact public valide, sinon e-mail principal de l'entreprise."""
+    candidates = [
+        profile["email"] or "",
+        get_settings(db, company_id=profile["company_id"]).get("company_email", ""),
+    ]
+    for raw in candidates:
+        recipient = clean_line(raw, MAX_PROFILE_EMAIL).strip().lower()
+        if recipient and is_valid_email(recipient):
+            return recipient
+    return ""
+
+
+def _build_request_notification(profile, request_id: int, data: dict, snapshots: list[dict]) -> tuple[str, str]:
+    company_name = clean_line(profile["company_name"], 120) or "votre entreprise"
+    subject = clean_line(
+        f"Nouvelle demande de devis sur votre page publique — {company_name}", 180
+    )
+    lines = [
+        "Bonjour,",
+        "",
+        "Une nouvelle demande de devis a été enregistrée sur votre page publique.",
+        "",
+        f"Prospect : {clean_line(data.get('name'), 120)}",
+    ]
+    company = clean_line(data.get("company"), 160)
+    if company:
+        lines.append(f"Entreprise : {company}")
+    phone = clean_line(data.get("phone"), 40)
+    if phone:
+        lines.append(f"Téléphone : {phone}")
+    email = clean_line(data.get("email"), 160)
+    if email:
+        lines.append(f"E-mail : {email}")
+    city = clean_line(data.get("city"), 80)
+    if city:
+        lines.append(f"Ville : {city}")
+    if snapshots:
+        lines.append("")
+        lines.append("Produits ou services demandés :")
+        for item in snapshots:
+            name = clean_line(item.get("name"), 240)
+            unit = clean_line(item.get("unit"), 60)
+            quantity = item.get("quantity")
+            prefix = (
+                f"{int(quantity)} × "
+                if isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0
+                else ""
+            )
+            lines.append(f"- {prefix}{name}" + (f" ({unit})" if unit else ""))
+    message = str(data.get("message") or "").strip()
+    if message:
+        lines.append("")
+        lines.append("Message :")
+        lines.append(message)
+    lines.append("")
+    link = app_base_url() + url_for(
+        "acquisition.request_detail", request_id=request_id
+    )
+    lines.append(f"Consulter la demande dans Reglano : {link}")
+    lines.append("")
+    lines.append("Vous devrez vous connecter à votre compte Reglano pour la consulter.")
+    return subject, "\n".join(lines)
+
+
+def _notify_new_public_request(db, profile, request_id: int, data: dict, snapshots: list[dict]) -> None:
+    try:
+        recipient = _notification_recipient(db, profile)
+        if not recipient:
+            return
+        subject, body = _build_request_notification(profile, request_id, data, snapshots)
+        ok = send_email(recipient, subject, body)
+        if not ok:
+            current_app.logger.info(
+                "Notification e-mail non envoyée pour la demande publique #%s.",
+                request_id,
+            )
+    except Exception as exc:
+        current_app.logger.warning(
+            "Notification e-mail de la demande publique #%s non envoyée (%s).",
+            request_id,
+            type(exc).__name__,
+        )
+
+
 def _handle_public_request(slug: str):
     db = get_db()
     profile = _load_public_profile(db, slug, require_accept=True)
@@ -680,6 +841,8 @@ def _handle_public_request(slug: str):
 
     data, snapshots, errors = _parse_public_request(request.form, profile)
     if errors:
+        if errors.get("quantities"):
+            flash(errors["quantities"], "error")
         return _render_public_profile(
             profile, products, data=data, errors=errors, source=source
         )
@@ -705,18 +868,30 @@ def _handle_public_request(slug: str):
 
     now = _utc_now_text()
     first_product_id = snapshots[0]["product_id"] if snapshots else None
+    request_items_json = [
+        {
+            "product_id": item["product_id"],
+            "name": item["name"],
+            "quantity": item["quantity"],
+        }
+        for item in snapshots
+    ]
+    requested_items_text = _format_requested_items_text(request_items_json)
     with db:
         cur = db.execute(
             """
             INSERT INTO quote_requests (
                 company_id, product_id, name, company, email, phone, city, message,
-                requested_items, source, status, internal_note, ip, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', '', ?, ?, ?)
+                requested_items, requested_items_json, source, status, internal_note,
+                ip, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', '', ?, ?, ?)
             """,
             (
                 profile["company_id"], first_product_id, data["name"], data["company"],
                 data["email"], data["phone"], data["city"], data["message"],
-                json.dumps(snapshots, ensure_ascii=False), source, ip, now, now,
+                requested_items_text,
+                json.dumps(request_items_json, ensure_ascii=False),
+                source, ip, now, now,
             ),
         )
         request_id = cur.lastrowid
@@ -732,6 +907,7 @@ def _handle_public_request(slug: str):
                 ip,
             ),
         )
+    _notify_new_public_request(db, profile, request_id, data, snapshots)
     return redirect(url_for("acquisition.public_merci", slug=profile["slug"]))
 
 
@@ -760,6 +936,55 @@ def public_merci(slug: str):
 # ---------------------------------------------------------------------------
 # Boîte privée des demandes de devis
 # ---------------------------------------------------------------------------
+def _recent_request_contacts(db, cid: int):
+    return db.execute(
+        "SELECT id, email, phone FROM quote_requests "
+        "WHERE company_id = ? ORDER BY id DESC LIMIT ?",
+        (cid, DUPLICATE_SCAN_LIMIT),
+    ).fetchall()
+
+
+def _duplicate_ids_for_requests(recent_contacts, demandes) -> set[int]:
+    email_counts: dict[str, int] = {}
+    phone_counts: dict[str, int] = {}
+    for row in recent_contacts:
+        email_key, phone_key = _request_contact_keys(row["email"], row["phone"])
+        if email_key:
+            email_counts[email_key] = email_counts.get(email_key, 0) + 1
+        if phone_key:
+            phone_counts[phone_key] = phone_counts.get(phone_key, 0) + 1
+    duplicate_ids: set[int] = set()
+    for row in demandes:
+        email_key, phone_key = _request_contact_keys(row["email"], row["phone"])
+        if (email_key and email_counts.get(email_key, 0) > 1) or (
+            phone_key and phone_counts.get(phone_key, 0) > 1
+        ):
+            duplicate_ids.add(int(row["id"]))
+    return duplicate_ids
+
+
+def _find_probable_duplicates(db, demande):
+    cid = int(demande["company_id"])
+    current_id = int(demande["id"])
+    current_keys = _request_contact_keys(demande["email"], demande["phone"])
+    if not current_keys[0] and not current_keys[1]:
+        return [], 0
+    rows = db.execute(
+        "SELECT id, name, company, email, phone, created_at, status "
+        "FROM quote_requests WHERE company_id = ? AND id != ? "
+        "ORDER BY id DESC LIMIT ?",
+        (cid, current_id, DUPLICATE_SCAN_LIMIT),
+    ).fetchall()
+    matches = [
+        row
+        for row in rows
+        if _request_contacts_match(
+            current_keys, _request_contact_keys(row["email"], row["phone"])
+        )
+    ]
+    return matches[:DUPLICATE_DETAIL_LIMIT], len(matches)
+
+
 @bp.get("/demandes-devis")
 @login_required
 def requests_list():
@@ -817,9 +1042,12 @@ def requests_list():
         """,
         [*params, PER_PAGE_INBOX, (page - 1) * PER_PAGE_INBOX],
     ).fetchall()
+    recent_contacts = _recent_request_contacts(db, cid)
+    duplicate_ids = _duplicate_ids_for_requests(recent_contacts, demandes)
     return render_template(
         "acquisition/demandes.html",
         demandes=demandes,
+        duplicate_ids=duplicate_ids,
         q=q,
         status=status,
         status_labels=REQUEST_STATUS_LABELS,
@@ -853,10 +1081,15 @@ def request_detail(request_id: int):
     db = get_db()
     demande = _load_request_scoped(db, request_id)
     items = _parse_requested_items(demande["requested_items"])
+    request_items = get_request_items_list(demande)
+    duplicate_requests, duplicate_count = _find_probable_duplicates(db, demande)
     return render_template(
         "acquisition/demande.html",
         demande=demande,
         items=items,
+        request_items=request_items,
+        duplicate_requests=duplicate_requests,
+        duplicate_count=duplicate_count,
         status_labels=REQUEST_STATUS_LABELS,
         source_labels=SOURCE_LABELS,
         can_write=(g.user.get("role") in ("admin", "agent", "manager")),
@@ -944,10 +1177,121 @@ def request_note_alias(request_id: int):
     return _update_request_note(request_id)
 
 
-def _prepare_quote_defaults(db, demande) -> dict:
+def _prepare_quote_default_lines(db, demande, request_items: list[dict], base_code: str) -> list[dict]:
+    cid = int(demande["company_id"])
+    lines: list[dict] = []
+    for item in request_items[:MAX_PREPARED_QUOTE_LINES]:
+        product = None
+        product_id = item.get("product_id")
+        if product_id:
+            product = db.execute(
+                "SELECT id, name, price FROM products WHERE id = ? AND company_id = ?",
+                (product_id, cid),
+            ).fetchone()
+        if product:
+            lines.append(
+                {
+                    "product_id": str(product["id"]),
+                    "description": clean_line(product["name"], 240),
+                    "quantity": str(item["quantity"]),
+                    "unit_price": amount_input_value(product["price"], base_code),
+                }
+            )
+        else:
+            lines.append(
+                {
+                    "product_id": "",
+                    "description": clean_line(item["name"], 240),
+                    "quantity": str(item["quantity"]),
+                    "unit_price": "",
+                }
+            )
+    return lines
+
+
+def _parse_prepared_quote_lines(form, db, cid: int, decimals: int, default_lines=None):
+    descriptions = form.getlist("description") or form.getlist("line_description")
+    quantities = form.getlist("quantity") or form.getlist("line_quantity")
+    unit_prices = form.getlist("unit_price") or form.getlist("line_unit_price")
+    product_ids = form.getlist("product_id") or form.getlist("line_product_id")
+    product_field_sent = bool(product_ids)
+    row_count = max(len(descriptions), len(quantities), len(unit_prices), len(product_ids))
+    display_lines: list[dict] = []
+    items: list[dict] = []
+    line_errors: list[str] = []
+    if row_count > MAX_PREPARED_QUOTE_LINES:
+        line_errors.append(f"Trop de lignes (maximum {MAX_PREPARED_QUOTE_LINES}).")
+    for index in range(min(row_count, MAX_PREPARED_QUOTE_LINES)):
+        raw_desc = descriptions[index] if index < len(descriptions) else ""
+        raw_qty = quantities[index] if index < len(quantities) else ""
+        raw_price = unit_prices[index] if index < len(unit_prices) else ""
+        if product_field_sent:
+            raw_product = product_ids[index] if index < len(product_ids) else ""
+        elif default_lines and index < len(default_lines):
+            raw_product = default_lines[index].get("product_id", "")
+        else:
+            raw_product = ""
+        desc_clean = clean_line(raw_desc, 240)
+        qty_clean = clean_line(raw_qty, 20)
+        price_clean = clean_line(raw_price, 30)
+        product_id = None
+        product_id_text = ""
+        if str(raw_product).strip():
+            parsed_pid = parse_int(raw_product, 1)
+            if parsed_pid:
+                product_row = db.execute(
+                    "SELECT id FROM products WHERE id = ? AND company_id = ?",
+                    (parsed_pid, cid),
+                ).fetchone()
+                if product_row:
+                    product_id = int(product_row["id"])
+                    product_id_text = str(product_id)
+        display_lines.append(
+            {
+                "product_id": product_id_text,
+                "description": desc_clean,
+                "quantity": qty_clean,
+                "unit_price": price_clean,
+            }
+        )
+        if not desc_clean and not qty_clean and not price_clean and not product_id:
+            continue
+        line_valid = True
+        if not desc_clean:
+            line_errors.append(
+                f"Ligne {index + 1} : La désignation de la ligne est obligatoire."
+            )
+            line_valid = False
+        quantity = parse_int(raw_qty, 1, 1_000_000)
+        if quantity is None:
+            line_errors.append(f"Ligne {index + 1} : Quantité invalide (entier positif).")
+            line_valid = False
+        unit_price = parse_amount(raw_price, decimals)
+        if unit_price is None:
+            line_errors.append(f"Ligne {index + 1} : Prix unitaire invalide.")
+            line_valid = False
+        if line_valid:
+            items.append(
+                {
+                    "product_id": product_id,
+                    "description": desc_clean,
+                    "quantity": quantity,
+                    "unit_price_minor": unit_price,
+                    "line_total": quantity * unit_price,
+                }
+            )
+    if not items and not line_errors:
+        line_errors.append("Ajoutez au moins une ligne valide au devis.")
+    return display_lines, items, line_errors
+
+
+def _prepare_quote_defaults(db, demande, *, request_items=None, base_code=None) -> dict:
     cid = g.company["id"]
-    base_code = active_currency_code()
+    if base_code is None:
+        base_code = active_currency_code()
     settings = get_settings(db)
+    if request_items is None:
+        request_items = get_request_items_list(demande)
     items = _parse_requested_items(demande["requested_items"])
     first = items[0] if items else None
     description = ""
@@ -970,7 +1314,7 @@ def _prepare_quote_defaults(db, demande) -> dict:
             240,
         )
     default_rate = settings.get("default_tax_rate", "18")
-    return {
+    defaults = {
         "client_id": "",
         "new_client_name": demande["name"] or "",
         "new_client_company": demande["company"] or "",
@@ -983,6 +1327,11 @@ def _prepare_quote_defaults(db, demande) -> dict:
         "tax_rate": default_rate,
         "notes": demande["message"] or "",
     }
+    if request_items:
+        defaults["lines"] = _prepare_quote_default_lines(
+            db, demande, request_items, base_code
+        )
+    return defaults
 
 
 @bp.route("/demandes-devis/<int:request_id>/preparer", methods=["GET", "POST"])
@@ -1007,7 +1356,11 @@ def request_prepare_quote(request_id: int):
         (cid,),
     ).fetchall()
 
-    data = _prepare_quote_defaults(db, demande)
+    request_items = get_request_items_list(demande)
+    multi_line = bool(request_items[:MAX_PREPARED_QUOTE_LINES])
+    data = _prepare_quote_defaults(
+        db, demande, request_items=request_items, base_code=base_code
+    )
     errors: dict = {}
 
     if request.method == "POST":
@@ -1031,16 +1384,27 @@ def request_prepare_quote(request_id: int):
             "new_client_email": posted("new_client_email", 160, lower=True),
             "new_client_phone": posted("new_client_phone", 40),
             "new_client_city": posted("new_client_city", 80),
-            "description": posted("description", 240),
-            "quantity": clean_line(request.form.get("quantity"), 20)
-            if "quantity" in request.form
-            else "1",
-            "unit_price": posted("unit_price", 30),
             "tax_rate": clean_line(request.form.get("tax_rate"), 10)
             if "tax_rate" in request.form
             else "",
             "notes": posted("notes", 1000, multiline=True),
         }
+        if multi_line:
+            default_lines = defaults.get("lines", [])
+            display_lines, items_to_create, line_errors = _parse_prepared_quote_lines(
+                request.form, db, cid, decimals, default_lines=default_lines
+            )
+            data["lines"] = display_lines or default_lines
+            data["description"] = ""
+            data["quantity"] = ""
+            data["unit_price"] = ""
+            if line_errors:
+                errors["items"] = " ".join(line_errors[:8])
+        else:
+            data["description"] = posted("description", 240)
+            data["quantity"] = clean_line(request.form.get("quantity"), 20) if "quantity" in request.form else "1"
+            data["unit_price"] = posted("unit_price", 30)
+            items_to_create = []
 
         existing_client_id = None
         if data["client_id"]:
@@ -1062,14 +1426,15 @@ def request_prepare_quote(request_id: int):
             if data["new_client_email"] and not is_valid_email(data["new_client_email"]):
                 errors["new_client_email"] = "Adresse e-mail invalide."
 
-        if not data["description"]:
-            errors["description"] = "La désignation de la ligne est obligatoire."
-        quantity = parse_int(data["quantity"], 1, 1_000_000)
-        if quantity is None:
-            errors["quantity"] = "Quantité invalide (entier positif)."
-        unit_price = parse_amount(data["unit_price"], decimals)
-        if unit_price is None:
-            errors["unit_price"] = "Prix unitaire invalide."
+        if not multi_line:
+            if not data["description"]:
+                errors["description"] = "La désignation de la ligne est obligatoire."
+            quantity = parse_int(data["quantity"], 1, 1_000_000)
+            if quantity is None:
+                errors["quantity"] = "Quantité invalide (entier positif)."
+            unit_price = parse_amount(data["unit_price"], decimals)
+            if unit_price is None:
+                errors["unit_price"] = "Prix unitaire invalide."
         if data["tax_rate"] == "":
             tax_rate = default_rate
         else:
@@ -1081,24 +1446,27 @@ def request_prepare_quote(request_id: int):
                 tax_rate = parsed_rate
 
         if not errors:
-            items_snapshot = _parse_requested_items(demande["requested_items"])
-            first_snapshot = items_snapshot[0] if items_snapshot else None
-            linked_product_id = None
-            if first_snapshot and first_snapshot.get("product_id"):
-                product_row = db.execute(
-                    "SELECT id FROM products WHERE id = ? AND company_id = ?",
-                    (first_snapshot["product_id"], cid),
-                ).fetchone()
-                if product_row:
-                    linked_product_id = int(product_row["id"])
-            line_total = int(quantity) * int(unit_price)
-            line = {
-                "product_id": linked_product_id,
-                "description": data["description"],
-                "quantity": int(quantity),
-                "unit_price_minor": int(unit_price),
-                "line_total": line_total,
-            }
+            if not multi_line:
+                items_snapshot = _parse_requested_items(demande["requested_items"])
+                first_snapshot = items_snapshot[0] if items_snapshot else None
+                linked_product_id = None
+                if first_snapshot and first_snapshot.get("product_id"):
+                    product_row = db.execute(
+                        "SELECT id FROM products WHERE id = ? AND company_id = ?",
+                        (first_snapshot["product_id"], cid),
+                    ).fetchone()
+                    if product_row:
+                        linked_product_id = int(product_row["id"])
+                line_total = int(quantity) * int(unit_price)
+                items_to_create = [
+                    {
+                        "product_id": linked_product_id,
+                        "description": data["description"],
+                        "quantity": int(quantity),
+                        "unit_price_minor": int(unit_price),
+                        "line_total": line_total,
+                    }
+                ]
             try:
                 with db:
                     claimed = db.execute(
@@ -1136,7 +1504,7 @@ def request_prepare_quote(request_id: int):
                         client_id=final_client_id,
                         issue_date=today_iso(),
                         notes=data["notes"],
-                        items=[line],
+                        items=items_to_create,
                         tax_rate=tax_rate,
                         currency_code=base_code,
                         exchange_rate=1.0,
@@ -1186,6 +1554,7 @@ def request_prepare_quote(request_id: int):
         clients=clients,
         base_code=base_code,
         base_decimals=decimals,
+        multi_line=multi_line,
         status_labels=REQUEST_STATUS_LABELS,
         source_labels=SOURCE_LABELS,
     )

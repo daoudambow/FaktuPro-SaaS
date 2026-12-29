@@ -2409,6 +2409,29 @@ input[type="file"].input { padding: 7px 10px; }
   border-radius: 10px;
   background: var(--surface-2);
 }
+.site-product-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.site-product-option .checkbox { flex: 1; min-width: 0; }
+.site-qty {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--text-soft);
+  font-size: .78rem;
+  font-weight: 650;
+}
+.site-qty .input {
+  width: 78px;
+  min-height: 36px;
+  padding: 6px 8px;
+  text-align: right;
+}
 .hp-field {
   position: absolute;
   left: -10000px;
@@ -2514,6 +2537,20 @@ input[type="file"].input { padding: 7px 10px; }
 .acquisition-form-tight:first-of-type { padding-top: 0; border-top: 0; }
 .acquisition-align-start { justify-content: flex-start; }
 .request-message { white-space: pre-line; overflow-wrap: anywhere; }
+.preparer-devis-extra { margin-top: 16px; }
+.duplicate-box {
+  border-left: 3px solid var(--warning, #b45309);
+  background: #fffaf0;
+}
+.duplicate-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: .86rem;
+}
+.badge-duplicate { background: #fff7ed; color: #b45309; border-color: #fed7aa; }
 
 .badge-request-new { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 .badge-request-contacted { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
