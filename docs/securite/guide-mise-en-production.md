@@ -281,7 +281,7 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
    utilisateur n'existe ; ensuite `/setup` redirige vers `/login`).
 2. Créer le compte administrateur d'entreprise : nom, e-mail réel, mot de passe
    **12+ caractères** avec lettre et chiffre (pas courant), entreprise et devise de base.
-   Le compte est marqué vérifié, reçoit un essai Professional de 14 jours et **n'a aucun
+   Le compte est marqué vérifié, reçoit un essai Pro / Commerce de 14 jours et **n'a aucun
    accès à `/plateforme`**.
 3. Créer séparément le **superadmin plateforme** dédié, sans entreprise cliente, avec une
    autre adresse e-mail (depuis le poste local, utilise le `DATABASE_URL` du `.env`) :
@@ -409,7 +409,7 @@ moyens de paiement ciblés).
    Pour Paystack : `PAYMENT_PROVIDER=paystack`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCY=XOF`.
    Pour CinetPay : `PAYMENT_PROVIDER=cinetpay`, `CINETPAY_API_KEY`, `CINETPAY_SITE_ID`,
    `CINETPAY_SECRET_KEY`.
-5. Tester en sandbox : souscrire Starter/Professional, vérifier la transaction, la
+5. Tester en sandbox : souscrire Essentiel/Pro / Commerce, vérifier la transaction, la
    signature du webhook, le montant, la devise et l'idempotence.
 6. En cas de problème, `PAYMENT_PROVIDER=manual` permet de valider les paiements depuis
    `/plateforme` sans rien casser.

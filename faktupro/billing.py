@@ -19,10 +19,10 @@ TRIAL_DAYS = 14
 
 PLANS = {
     "starter": {
-        "name": "Starter",
+        "name": "Essentiel",
         "description": "Pour les indépendants et petites structures qui démarrent.",
-        "price_monthly": 9900,
-        "price_yearly": 99000,
+        "price_monthly": 4500,
+        "price_yearly": 45000,
         "max_users": 3,
         "max_clients": 100,
         "max_products": 100,
@@ -34,10 +34,10 @@ PLANS = {
         "sort_order": 1,
     },
     "professional": {
-        "name": "Professional",
+        "name": "Pro / Commerce",
         "description": "Pour les PME en croissance avec une équipe et plusieurs devises.",
-        "price_monthly": 24900,
-        "price_yearly": 249000,
+        "price_monthly": 9500,
+        "price_yearly": 95000,
         "max_users": 10,
         "max_clients": 1000,
         "max_products": 1000,
@@ -49,10 +49,10 @@ PLANS = {
         "sort_order": 2,
     },
     "business": {
-        "name": "Business",
+        "name": "Entreprise",
         "description": "Pour les entreprises établies : volumes illimités et support dédié.",
-        "price_monthly": 59900,
-        "price_yearly": 599000,
+        "price_monthly": 19000,
+        "price_yearly": 190000,
         "max_users": None,
         "max_clients": None,
         "max_products": None,
@@ -86,7 +86,20 @@ def seed_plans(conn) -> None:
                                max_users, max_clients, max_products, max_invoices_month,
                                multi_currency, advanced_reports, exports, support_level, sort_order)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(code) DO NOTHING
+            ON CONFLICT(code) DO UPDATE SET
+                name = excluded.name,
+                description = excluded.description,
+                price_monthly = excluded.price_monthly,
+                price_yearly = excluded.price_yearly,
+                max_users = excluded.max_users,
+                max_clients = excluded.max_clients,
+                max_products = excluded.max_products,
+                max_invoices_month = excluded.max_invoices_month,
+                multi_currency = excluded.multi_currency,
+                advanced_reports = excluded.advanced_reports,
+                exports = excluded.exports,
+                support_level = excluded.support_level,
+                sort_order = excluded.sort_order
             """,
             (
                 code, plan["name"], plan["description"], plan["price_monthly"], plan["price_yearly"],
@@ -220,12 +233,14 @@ def quota_problem(db, company_id: int, resource: str, adding: int = 1) -> str | 
         return "Votre abonnement est inactif ou expiré. Choisissez une formule pour continuer."
     usage = usage_counts(db, company_id)
     plan_name = plan["plan_name"]
+    pro_name = PLANS["professional"]["name"]
+    business_name = PLANS["business"]["name"]
     if resource == "multi_currency" and not plan["multi_currency"]:
-        return f"La formule {plan_name} ne permet pas les factures multidevises. Passez à Professional ou Business."
+        return f"La formule {plan_name} ne permet pas les factures multidevises. Passez à {pro_name} ou {business_name}."
     if resource == "exports" and not plan["exports"]:
-        return f"Les exports CSV sont réservés aux formules Professional et Business (formule actuelle : {plan_name})."
+        return f"Les exports CSV sont réservés aux formules {pro_name} et {business_name} (formule actuelle : {plan_name})."
     if resource == "advanced_reports" and not plan["advanced_reports"]:
-        return f"Les rapports avancés sont réservés aux formules Professional et Business (formule actuelle : {plan_name})."
+        return f"Les rapports avancés sont réservés aux formules {pro_name} et {business_name} (formule actuelle : {plan_name})."
     limits = {
         "users": (plan.get("max_users"), usage["users"], "utilisateur"),
         "clients": (plan.get("max_clients"), usage["clients"], "client"),

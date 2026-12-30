@@ -116,7 +116,7 @@
         {% if errors.get('currency_code') %}
         <p class="field-error">{{ errors.get('currency_code') }}</p>
         {% elif not multi_currency_allowed %}
-        <p class="hint">Votre formule actuelle permet une seule devise ({{ base_code }}). <a class="link" href="{{ url_for('billing.index') }}">Passer à Professional</a> pour facturer en multidevises.</p>
+        <p class="hint">Votre formule actuelle permet une seule devise ({{ base_code }}). <a class="link" href="{{ url_for('billing.index') }}">Passer à Pro / Commerce</a> pour facturer en multidevises.</p>
         {% else %}
         <p class="hint" data-exchange-rate-note>
           <span data-rate-text>

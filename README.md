@@ -4,7 +4,7 @@
 
 - **Multi-entreprises** : un utilisateur peut appartenir à plusieurs entreprises, avec un sélecteur d'entreprise et une isolation stricte des données (`company_id` sur toutes les tables métier).
 - **Multidevises** : 39 devises africaines et internationales, devise de base par entreprise, taux de change configurable, factures et paiements dans la devise choisie, consolidation dans la devise de base.
-- **Abonnements** : essai gratuit de 14 jours, formules Starter / Professional / Business, quotas et activation manuelle ou via Flutterwave / Paystack / CinetPay.
+- **Abonnements** : essai gratuit de 14 jours, formules Essentiel, Pro / Commerce et Entreprise, quotas et activation manuelle ou via Flutterwave / Paystack / CinetPay.
 - **Authentification complète** : inscription, vérification d'e-mail obligatoire pour les actions sensibles, mot de passe oublié, invitations d'équipe, limitation des tentatives, politique de mot de passe 12+ caractères.
 - **Sécurité renforcée** : double authentification TOTP (2FA) avec QR code et codes de secours, sessions serveur révocables avec expiration d'inactivité, sauvegardes chiffrées AES-256-GCM, journal d'audit exportable en CSV, supervision Sentry/webhook.
 - **Console superadmin** `/plateforme` : entreprises, abonnements, transactions, formules.
@@ -37,12 +37,12 @@ Application **Flask + SQLite/PostgreSQL** (double moteur : SQLite par défaut, P
 
 ## Formules et quotas
 
-Prix exprimés en XOF (unités mineures). Essai gratuit de 14 jours en Professional à l'inscription.
+Prix exprimés en XOF (unités mineures). Essai gratuit de 14 jours en Pro / Commerce à l'inscription.
 
-| Limite | Starter | Professional | Business |
+| Limite | Essentiel | Pro / Commerce | Entreprise |
 | --- | ---: | ---: | ---: |
-| Prix mensuel | 9 900 FCFA | 24 900 FCFA | 59 900 FCFA |
-| Prix annuel | 99 000 FCFA | 249 000 FCFA | 599 000 FCFA |
+| Prix mensuel | 4 500 FCFA | 9 500 FCFA | 19 000 FCFA |
+| Prix annuel | 45 000 FCFA | 95 000 FCFA | 190 000 FCFA |
 | Utilisateurs | 3 | 10 | Illimité |
 | Clients | 100 | 1 000 | Illimité |
 | Produits | 100 | 1 000 | Illimité |
@@ -259,7 +259,7 @@ Placez l'ancienne base FaktuPro (mono-entreprise) à l'emplacement `DATABASE_PAT
 - crée une entreprise « entreprise principale » reprenant les paramètres existants ;
 - rattache tous les utilisateurs, clients, produits, factures, paiements et journaux à cette entreprise ;
 - convertit les montants existants en XOF (devise de base) ;
-- crée un abonnement Professional et un essai de 14 jours ;
+- crée un abonnement Pro / Commerce et un essai de 14 jours ;
 - conserve les identifiants et mots de passe.
 
 Sauvegardez toujours la base avant une migration. Pour migrer une base SQLite existante vers PostgreSQL (Neon, Render Postgres…), utilisez `tools/migrate_sqlite_to_postgres.py` après avoir défini `DATABASE_URL` (procédure dans `docs/securite/guide-mise-en-production.md`).
@@ -354,7 +354,7 @@ Tests PostgreSQL (sur une **branche/base Neon de test dédiée**, jamais la prod
 python tools/run_postgres_tests.py
 ```
 
-**55 tests SQLite** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Starter**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe**, **console plateforme**, **politique de mot de passe**, **honeypot et limitation d'inscription**, **portes de vérification e-mail**, **2FA TOTP + anti-rejeu + codes de secours**, **timeout et révocation de sessions**, **export CSV du journal d'audit**, **sauvegarde chiffrée + rotation + restauration**, **stockage local des logos** et **pages légales / sonde `/sante`**. Les **7 tests PostgreSQL** rejouent inscription, facturation/paiements/recherche/rapports, sessions/date SQL, sauvegarde/restauration chiffrée, logos en base (`STORAGE_BACKEND=db`), produits/admin/abonnement/invitation/seed, 2FA/reset/sessions.
+**55 tests SQLite** couvrent notamment : installation, connexion / déconnexion, CSRF, en-têtes de sécurité, CRUD clients / produits, cycle complet des factures et du stock, permissions, paramètres, exports CSV, échappement XSS, **isolation multi-entreprises**, **factures multidevises et conversion**, **quotas et blocage Essentiel**, **inscription + vérification e-mail**, **invitations**, **réinitialisation de mot de passe**, **console plateforme**, **politique de mot de passe**, **honeypot et limitation d'inscription**, **portes de vérification e-mail**, **2FA TOTP + anti-rejeu + codes de secours**, **timeout et révocation de sessions**, **export CSV du journal d'audit**, **sauvegarde chiffrée + rotation + restauration**, **stockage local des logos** et **pages légales / sonde `/sante`**. Les **7 tests PostgreSQL** rejouent inscription, facturation/paiements/recherche/rapports, sessions/date SQL, sauvegarde/restauration chiffrée, logos en base (`STORAGE_BACKEND=db`), produits/admin/abonnement/invitation/seed, 2FA/reset/sessions.
 
 La CI GitHub Actions (`.github/workflows/tests.yml`) exécute `compileall`, `pip-audit -r requirements.txt` et la suite complète ; Dependabot surveille les dépendances pip, GitHub Actions et Docker.
 

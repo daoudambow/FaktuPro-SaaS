@@ -198,6 +198,24 @@ class SaaSTestCase(unittest.TestCase):
     # ------------------------------------------------------------------
     # Page publique et inscription SaaS
     # ------------------------------------------------------------------
+    def test_plan_seed_propagates_new_grid_to_existing_database(self):
+        self.setup_admin()
+        self.execute(
+            "UPDATE plans SET name = 'Ancien', price_monthly = 1, price_yearly = 1 "
+            "WHERE code = 'starter'"
+        )
+        init_db(self.db_path)
+        rows = {row["code"]: row for row in self.query_all("SELECT * FROM plans")}
+        expected = {
+            "starter": ("Essentiel", 4500, 45000),
+            "professional": ("Pro / Commerce", 9500, 95000),
+            "business": ("Entreprise", 19000, 190000),
+        }
+        for code, (name, monthly, yearly) in expected.items():
+            self.assertEqual(rows[code]["name"], name)
+            self.assertEqual(rows[code]["price_monthly"], monthly)
+            self.assertEqual(rows[code]["price_yearly"], yearly)
+
     def test_public_landing_plans_and_registration_page(self):
         self.setup_admin()
         self.logout()
@@ -205,7 +223,7 @@ class SaaSTestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("Facturez, encaissez et pilotez", html)
-        for plan in ("Starter", "Professional", "Business"):
+        for plan in ("Essentiel", "Pro / Commerce", "Entreprise"):
             self.assertIn(plan, html)
         self.assertEqual(self.get("/inscription").status_code, 200)
         self.assertEqual(self.get("/sante").status_code, 200)
@@ -386,7 +404,7 @@ class SaaSTestCase(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
         resp = self.add_member("agent-trop@faktupro.test")
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("Limite de la formule Starter", resp.get_data(as_text=True))
+        self.assertIn("Limite de la formule Essentiel", resp.get_data(as_text=True))
         self.assertIsNone(self.query_one("SELECT id FROM users WHERE email = 'agent-trop@faktupro.test'"))
 
     # ------------------------------------------------------------------
@@ -409,7 +427,7 @@ class SaaSTestCase(unittest.TestCase):
         )
         self.assertIsNotNone(tx)
         self.assertEqual(tx["status"], "pending")
-        self.assertEqual(tx["amount"], 599000)
+        self.assertEqual(tx["amount"], 190000)
         self.assertEqual(tx["currency_code"], "XOF")
 
         # L'admin d'entreprise n'a aucun accès à la console plateforme.
