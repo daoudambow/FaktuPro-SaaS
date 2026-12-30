@@ -6,9 +6,33 @@ import re
 import smtplib
 from email.message import EmailMessage
 
-from flask import current_app, url_for
+from flask import current_app, has_app_context, url_for
 
 from .db import get_db
+
+OFFICIAL_MAIL_FROM = "contact@reglano.com"
+
+
+def _mail_setting(value) -> str:
+    return str(value or "").strip()
+
+
+def get_mail_from(app=None) -> str:
+    """Expéditeur des e-mails : MAIL_FROM_REGALNO, sinon MAIL_FROM, sinon contact@reglano.com."""
+    config = None
+    if app is not None:
+        config = getattr(app, "config", None)
+    elif has_app_context():
+        config = current_app.config
+    for key in ("MAIL_FROM_REGALNO", "MAIL_FROM"):
+        candidate = _mail_setting(os.environ.get(key))
+        if candidate:
+            return candidate
+        if config is not None:
+            candidate = _mail_setting(config.get(key))
+            if candidate:
+                return candidate
+    return OFFICIAL_MAIL_FROM
 
 
 def app_base_url() -> str:
@@ -52,7 +76,7 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
         port = 587
     username = (os.environ.get("SMTP_USER") or "").strip()
     password = os.environ.get("SMTP_PASSWORD") or ""
-    sender = (os.environ.get("MAIL_FROM") or username or "contact@watextelecom.com").strip()
+    sender = get_mail_from()
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender

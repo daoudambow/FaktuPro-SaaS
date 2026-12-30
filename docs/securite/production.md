@@ -144,8 +144,8 @@ permanente n'est exposée.
 ## 6. TLS, DNS et Cloudflare
 
 Voir `docs/securite/cloudflare-waf.md` et `deploy/nginx.conf.example`.
-Sur la stack gratuite retenue (Render Free + Neon + Cloudflare), le CNAME
-`faktupro` → `faktupro.onrender.com` est en **proxy activé** (nuage orange) avec
+Sur la stack gratuite retenue (Render Free + Neon + Cloudflare), les CNAME
+`@` et `www` → `faktupro.onrender.com` sont en **proxy activé** (nuage orange) avec
 TLS **Full (strict)** : Cloudflare fournit le certificat edge et protège l'origine
 (WAF, rate limiting, DDoS), Render fournit le certificat d'origine. L'application
 retrouve l'IP réelle du client avec `PROXY_COUNT=3` (client → Cloudflare → proxy

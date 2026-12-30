@@ -14,14 +14,14 @@ upstream faktupro_app {
 server {
     listen 80;
     listen [::]:80;
-    server_name faktupro.africa www.faktupro.africa;
+    server_name reglano.com www.reglano.com;
     return 301 https://$host$request_uri;
 }
 
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name faktupro.africa www.faktupro.africa;
+    server_name reglano.com www.reglano.com;
 
     # Certificat d'origine Cloudflare (Full Strict) ou Let's Encrypt.
     ssl_certificate     /etc/ssl/certs/faktupro-origin.pem;

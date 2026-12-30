@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /plateforme
+Disallow: /abonnement
+Disallow: /profil
+Disallow: /demandes-devis
+Disallow: /mot-de-passe-oublie
+Disallow: /reinitialiser
+Disallow: /invitation
+# Contact : {{ contact_email }}
+Sitemap: {{ base_url }}/sitemap.xml

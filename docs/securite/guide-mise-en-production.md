@@ -7,9 +7,9 @@ Ce guide décrit la mise en production réelle de FaktuPro avec la stack gratuit
 | Application | **Render Free** (service web Python, `render.yaml`) | Héberge Flask/Gunicorn | 750 h/mois mutualisées, mise en veille après 15 min d'inactivité, 512 Mo RAM, disque éphémère, ports SMTP 25/465/587 bloqués |
 | Base de données | **Neon Free** (projet `faktupro`, base `neondb`, endpoint pooler, région `eu-central-1`) | PostgreSQL managé | 1 Go de stockage, 100 CU-h/mois, scale-to-zero après 5 min, restauration ponctuelle 6 h |
 | E-mails | **Brevo Free** | SMTP transactionnel | 300 e-mails/jour ; `smtp-relay.brevo.com` ports 587/465/**2525** |
-| DNS | **Cloudflare** (zone `watextelecom.com`) | DNS + réception e-mail (MX Email Routing) | Gratuit |
+| DNS | **Cloudflare** (zone `reglano.com`) | DNS + réception e-mail (MX Email Routing) | Gratuit |
 
-URL cible : **`https://faktupro.watextelecom.com`** (sous-domaine de `watextelecom.com`).
+URL cible : **`https://reglano.com`** (domaine public officiel Reglano, avec `www.reglano.com`).
 
 > **Principe d'or** : ne jamais mettre de mot de passe, clé API, DSN ou secret dans Git
 > ni dans un message. Tout va dans `.env` local (ignoré par Git), dans les variables
@@ -20,7 +20,7 @@ URL cible : **`https://faktupro.watextelecom.com`** (sous-domaine de `watextelec
 
 ## 0. Ordre recommandé
 
-1. Authentifier `watextelecom.com` dans Brevo (SPF/DKIM/DMARC) et créer la clé SMTP.
+1. Authentifier `reglano.com` dans Brevo (SPF/DKIM/DMARC) et créer la clé SMTP.
 2. Vérifier les secrets locaux et générer/copier les 3 clés de production.
 3. Pousser le dépôt sur GitHub privé (`.env` exclu).
 4. Déployer sur Render Free via le Blueprint `render.yaml` (Neon + Brevo 2525 + logos en base).
@@ -47,10 +47,10 @@ URL cible : **`https://faktupro.watextelecom.com`** (sous-domaine de `watextelec
 
 ### 1.2 À faire par toi (hors code)
 
-- Brevo : authentification du domaine `watextelecom.com` + clé SMTP.
+- Brevo : authentification du domaine `reglano.com` + clé SMTP.
 - GitHub : dépôt privé et `git push`.
 - Render : création du Blueprint et saisie des variables `sync: false`.
-- Cloudflare : CNAME `faktupro` en DNS only.
+- Cloudflare : CNAME `@` (domaine racine) et `www` vers `faktupro.onrender.com` en DNS only.
 - Création du compte admin d'entreprise via `/setup`, puis du superadmin plateforme dédié via `create-platform-admin` et activation 2FA.
 
 ### 1.3 Vérifier le `.env` local (sans afficher les valeurs)
@@ -60,10 +60,12 @@ Le `.env` local doit contenir (valeurs jamais affichées ni commitées) :
 ```env
 APP_ENV=development
 SECRET_KEY=...
-APP_URL=https://faktupro.watextelecom.com
+APP_URL=https://reglano.com
+ALLOWED_HOSTS=reglano.com,www.reglano.com
 DATABASE_PATH=
 DATABASE_URL=postgresql://...neon.tech/neondb?sslmode=require
 PROXY_COUNT=0
+MAIL_FROM_REGALNO=contact@reglano.com
 MAIL_FROM=contact@watextelecom.com
 SMTP_HOST=smtp-relay.brevo.com
 SMTP_PORT=2525
@@ -83,17 +85,17 @@ SMTP_SSL=0
 
 ## 2. Brevo : domaine, DNS et SMTP (port 2525)
 
-La réception e-mail de `contact@watextelecom.com` reste assurée par **Cloudflare Email
+La réception e-mail de `contact@reglano.com` reste assurée par **Cloudflare Email
 Routing** (MX). L'envoi transactionnel de FaktuPro passe par **Brevo**.
 
-### 2.1 Authentifier le domaine `watextelecom.com` dans Brevo
+### 2.1 Authentifier le domaine `reglano.com` dans Brevo
 
-1. Brevo → **Senders, Domains & Dedicated IPs** → **Domains** → **Add a domain** → `watextelecom.com`.
+1. Brevo → **Senders, Domains & Dedicated IPs** → **Domains** → **Add a domain** → `reglano.com`.
 2. Brevo affiche les enregistrements DNS à créer dans **Cloudflare → DNS → Records**
-   (zone `watextelecom.com`, TTL Auto, proxy non applicable aux TXT) :
+   (zone `reglano.com`, TTL Auto, proxy non applicable aux TXT) :
    - **Code de vérification Brevo** : TXT (nom et valeur exacts affichés par Brevo, souvent `brevo-code`).
    - **DKIM** : TXT (nom et valeur exacts affichés par Brevo, ex. `mail._domainkey`).
-   - **SPF** : **un seul** enregistrement TXT SPF sur `watextelecom.com`.
+   - **SPF** : **un seul** enregistrement TXT SPF sur `reglano.com`.
      Si un SPF existe déjà (par ex. pour Cloudflare Email Routing ou un autre fournisseur),
      **fusionne** les mécanismes dans ce même enregistrement au lieu d'en créer un second :
      ```text
@@ -102,7 +104,7 @@ Routing** (MX). L'envoi transactionnel de FaktuPro passe par **Brevo**.
      (adapte la partie existante à ton SPF actuel ; Brevo exige `include:spf.brevo.com`).
    - **DMARC** : TXT `_dmarc` :
      ```text
-     v=DMARC1; p=none; rua=mailto:contact@watextelecom.com
+     v=DMARC1; p=none; rua=mailto:contact@reglano.com
      ```
      Passer à `p=quarantine` puis `p=reject` après quelques semaines si tout est propre.
 3. Dans Brevo, cliquer sur **Verify / Authenticate** après propagation DNS (15 min à 24 h).
@@ -117,14 +119,14 @@ Routing** (MX). L'envoi transactionnel de FaktuPro passe par **Brevo**.
    - Hôte : `smtp-relay.brevo.com`
    - Port : **`2525`** (obligatoire sur Render Free : 25, 465 et 587 sont bloqués)
    - Chiffrement : **STARTTLS** (`SMTP_STARTTLS=1`, `SMTP_SSL=0`)
-   - Expéditeur validé : `contact@watextelecom.com` (ou une adresse du domaine authentifié)
+   - Expéditeur validé : `contact@reglano.com` (ou une adresse du domaine authentifié)
 
 ### 2.3 Tester l'envoi depuis le poste local
 
 Renseigne `SMTP_USER` / `SMTP_PASSWORD` dans le `.env` local, puis :
 
 ```powershell
-.\.venv\Scripts\python.exe -m flask --app app test-email contact@watextelecom.com
+.\.venv\Scripts\python.exe -m flask --app app test-email contact@reglano.com
 ```
 
 Vérifie la réception (et les logs **Transactional → Logs** dans Brevo). Cette commande
@@ -199,9 +201,7 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 
 | Variable | Valeur à saisir |
 | --- | --- |
-| `APP_URL` | `https://faktupro.watextelecom.com` |
 | `DATABASE_URL` | DSN **pooled** Neon `faktupro` (`postgresql://...-pooler...neon.tech/neondb?sslmode=require`) — copier depuis `.env` |
-| `MAIL_FROM` | `contact@watextelecom.com` |
 | `SMTP_USER` | login SMTP Brevo (`xxxxxx@smtp-brevo.com`) |
 | `SMTP_PASSWORD` | clé SMTP Brevo |
 | `SENTRY_DSN` | laisser vide (ou DSN Sentry plus tard) |
@@ -213,6 +213,10 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
    SECRET_KEY=<généré par Render>
    ENCRYPTION_KEY=<généré par Render>
    BACKUP_ENCRYPTION_KEY=<généré par Render>
+   APP_URL=https://reglano.com
+   ALLOWED_HOSTS=reglano.com,www.reglano.com
+   MAIL_FROM_REGALNO=contact@reglano.com
+   MAIL_FROM=contact@watextelecom.com
    PROXY_COUNT=3
    SESSION_IDLE_MINUTES=120
    REQUIRE_SUPERADMIN_2FA=1
@@ -240,10 +244,10 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 ## 6. Domaine personnalisé et Cloudflare DNS
 
 1. Render → service `faktupro` → **Settings** → **Custom Domains** → **Add Custom Domain** →
-   `faktupro.watextelecom.com`. Render indique la cible `faktupro.onrender.com`.
-2. Cloudflare → zone `watextelecom.com` → **DNS → Records → Add record** :
+   `reglano.com` puis `www.reglano.com`. Render indique la cible `faktupro.onrender.com`.
+2. Cloudflare → zone `reglano.com` → **DNS → Records → Add record** :
    - Type : **CNAME**
-   - Name : **`faktupro`**
+   - Name : **`@`** (domaine racine, CNAME flattening Cloudflare) et **`www`**
    - Target : **`faktupro.onrender.com`**
    - Proxy status : **Proxied** (nuage **orange**) pour la configuration retenue
      (WAF et rate limiting Cloudflare). Alternative sans proxy : **DNS only** (nuage gris).
@@ -253,8 +257,9 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 4. Attendre que Render vérifie le CNAME et émette le certificat TLS (quelques minutes).
 5. Vérifier :
    ```powershell
-   Resolve-DnsName faktupro.watextelecom.com -Type CNAME
-   Invoke-RestMethod https://faktupro.watextelecom.com/sante
+   Resolve-DnsName reglano.com -Type CNAME
+   Resolve-DnsName www.reglano.com -Type CNAME
+   Invoke-RestMethod https://reglano.com/sante
    ```
 6. Pourquoi **`PROXY_COUNT=3`** avec le nuage orange :
    - chaîne réelle : client → **Cloudflare** → **proxy Render** → routeur interne → application ;
@@ -272,7 +277,7 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 
 ## 7. Première connexion, comptes admin et 2FA
 
-1. Ouvrir **immédiatement** `https://faktupro.watextelecom.com/setup` (tant qu'aucun
+1. Ouvrir **immédiatement** `https://reglano.com/setup` (tant qu'aucun
    utilisateur n'existe ; ensuite `/setup` redirige vers `/login`).
 2. Créer le compte administrateur d'entreprise : nom, e-mail réel, mot de passe
    **12+ caractères** avec lettre et chiffre (pas courant), entreprise et devise de base.
@@ -301,11 +306,11 @@ Pour lancer `backup-create` depuis ton poste local, ajoute dans le `.env` local 
 
 ## 8. Recette de mise en ligne (à faire avant d'ouvrir au public)
 
-- [ ] `GET https://faktupro.watextelecom.com/sante` → `{"status":"ok","database":"ok"}`.
+- [ ] `GET https://reglano.com/sante` → `{"status":"ok","database":"ok"}`.
 - [ ] Certificat HTTPS valide, redirection HTTP → HTTPS, en-têtes de sécurité présents.
 - [ ] `/setup` utilisé, admin d'entreprise sans accès `/plateforme` ; superadmin plateforme dédié créé via `create-platform-admin` avec 2FA activée et codes de secours hors ligne.
 - [ ] Inscription d'un compte de test → e-mail de vérification **reçu via Brevo**
-      (expéditeur `contact@watextelecom.com`), lien fonctionnel.
+      (expéditeur `contact@reglano.com`), lien fonctionnel.
 - [ ] Mot de passe oublié → e-mail reçu, réinitialisation OK, anciennes sessions coupées.
 - [ ] Création d'entreprise bloquée avant vérification e-mail, puis débloquée.
 - [ ] Invitation d'un agent → e-mail reçu → acceptation → accès limité.
@@ -393,7 +398,7 @@ moyens de paiement ciblés).
    dirigeant, RIB/IBAN, justificatif d'adresse, site HTTPS avec CGU/confidentialité.
 2. Récupérer les clés API (sandbox puis production) et le secret de webhook.
 3. Déclarer l'URL de webhook :
-   `https://faktupro.watextelecom.com/abonnement/webhook/flutterwave`
+   `https://reglano.com/abonnement/webhook/flutterwave`
    (ou `/paystack`, `/cinetpay`).
 4. Variables d'environnement Render (exemple Flutterwave) :
    ```env
@@ -422,7 +427,7 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
 1. Remplacer les mentions entre crochets dans
    `faktupro/templates/legal/cgu.html`, `confidentialite.html`, `dpa.html` :
    raison sociale, forme juridique, RCCM/NINEA, adresse, e-mail
-   `contact@watextelecom.com`, juridiction, autorité de protection des données,
+   `contact@reglano.com`, juridiction, autorité de protection des données,
    registre des sous-traitants (hébergeur, Neon, Brevo, Cloudflare, Sentry, paiement).
 2. Faire relire et valider par un juriste compétent (Sénégal / pays ciblés).
 3. Pour le Sénégal, vérifier les obligations de déclaration auprès de la **CDP**
@@ -473,7 +478,7 @@ Les pages existent déjà : `/conditions-utilisation`, `/confidentialite`, `/dpa
 | `SECRET_KEY est obligatoire` | Renseigner `SECRET_KEY` dans Render (ou laisser `generateValue: true`). |
 | E-mails non envoyés | Vérifier Brevo : domaine authentifié, `SMTP_USER`/`SMTP_PASSWORD`, port **2525**, `SMTP_STARTTLS=1`, `SMTP_SSL=0` ; consulter **Transactional → Logs** et les logs Render. |
 | E-mails en spam | Vérifier SPF unique, DKIM et DMARC dans Cloudflare ; tester avec `test-email`. |
-| Domaine Render en attente | Vérifier le CNAME `faktupro` → `faktupro.onrender.com` (proxy Cloudflare orange activé, ou DNS only) et le mode TLS **Full (strict)**. |
+| Domaine Render en attente | Vérifier les CNAME `@` et `www` → `faktupro.onrender.com` (proxy Cloudflare orange activé, ou DNS only) et le mode TLS **Full (strict)**. |
 | IP enregistrée = `10.x` / `104.23.x` / `172.70.x` | `PROXY_COUNT` incorrect : mettre `3` avec Cloudflare proxy orange + Render, `1` en DNS only. |
 | Premier chargement lent | Render Free en veille : cold start normal (30–60 s). |
 | 2FA perdue | Utiliser un code de secours ; sinon reprendre la main en base après sauvegarde, ou recréer un compte plateforme dédié avec `create-platform-admin`. |

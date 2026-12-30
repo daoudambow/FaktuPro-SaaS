@@ -9,6 +9,7 @@ from .billing import list_plans
 from .currency import VALID_CREDIT_NOTES_SQL, base_amount_sql
 from .db import get_db
 from .decorators import admin_required, login_required
+from .emails import OFFICIAL_MAIL_FROM, app_base_url
 from .utils import active_currency_code, branding_dir, get_settings, today_iso
 
 bp = Blueprint("main", __name__)
@@ -155,6 +156,36 @@ def legal_privacy():
 @bp.get("/dpa")
 def legal_dpa():
     return render_template("legal/dpa.html")
+
+
+@bp.get("/robots.txt")
+def robots_txt():
+    body = render_template(
+        "robots.txt", base_url=app_base_url(), contact_email=OFFICIAL_MAIL_FROM
+    )
+    return Response(body, content_type="text/plain; charset=utf-8")
+
+
+@bp.get("/sitemap.xml")
+def sitemap_xml():
+    db = get_db()
+    try:
+        rows = db.execute(
+            "SELECT pp.slug FROM public_profiles pp "
+            "JOIN companies c ON c.id = pp.company_id "
+            "WHERE pp.is_published = 1 AND c.is_active = 1 "
+            "ORDER BY pp.slug COLLATE NOCASE"
+        ).fetchall()
+        slugs = [row["slug"] for row in rows if row["slug"]]
+    except Exception:
+        slugs = []
+    body = render_template(
+        "sitemap.xml",
+        base_url=app_base_url(),
+        slugs=slugs,
+        contact_email=OFFICIAL_MAIL_FROM,
+    )
+    return Response(body, content_type="application/xml; charset=utf-8")
 
 
 @bp.get("/securite-entreprise")

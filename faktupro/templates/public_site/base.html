@@ -7,6 +7,7 @@
   <meta name="color-scheme" content="light">
   <title>{% block title %}Annuaire des entreprises{% endblock %}</title>
   <meta name="description" content="{% block meta_description %}Entreprises et produits publiés sur Reglano : trouvez un prestataire et demandez un devis.{% endblock %}">
+  {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}">{% endif %}
   <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>

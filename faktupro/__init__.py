@@ -6,6 +6,7 @@ import os
 import secrets
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
@@ -58,6 +59,13 @@ def create_app(test_config: dict | None = None) -> Flask:
     auto_backup_enabled = str(os.environ.get("AUTO_BACKUP_ENABLED") or "1").strip().lower() not in (
         "0", "false", "no", "off",
     )
+    default_allowed_hosts = ("reglano.com", "www.reglano.com")
+    env_allowed_hosts = tuple(
+        host.strip().lower().rstrip(".")
+        for host in (os.environ.get("ALLOWED_HOSTS") or "").split(",")
+        if host.strip()
+    )
+    allowed_hosts = tuple(dict.fromkeys(default_allowed_hosts + env_allowed_hosts))
 
     app.config.from_mapping(
         SECRET_KEY=secret_key,
@@ -83,9 +91,16 @@ def create_app(test_config: dict | None = None) -> Flask:
         AUTO_BACKUP_ENABLED=auto_backup_enabled,
         ALERT_WEBHOOK_URL=(os.environ.get("ALERT_WEBHOOK_URL") or "").strip(),
         PREFERRED_URL_SCHEME="https" if is_production else "http",
+        ALLOWED_HOSTS=allowed_hosts,
+        ENFORCE_HOST_CHECKS=is_production,
     )
     if test_config:
         app.config.update(test_config)
+        if "ENFORCE_HOST_CHECKS" not in test_config:
+            app.config["ENFORCE_HOST_CHECKS"] = bool(
+                app.config.get("IS_PRODUCTION")
+                or str(app.config.get("APP_ENV") or "").strip().lower() == "production"
+            )
     app.config["DATABASE_URL"] = (app.config.get("DATABASE_URL") or "").strip()
 
     try:
@@ -229,6 +244,34 @@ def create_app(test_config: dict | None = None) -> Flask:
             session["_csrf"] = token
         return token
 
+    @app.context_processor
+    def _inject_canonical_url():
+        """URL canonique des pages publiques, basée sur APP_URL, jamais sur Host."""
+        from .emails import app_base_url
+
+        canonical_endpoints = {
+            "main.index",
+            "main.legal_cgu",
+            "main.legal_privacy",
+            "main.legal_dpa",
+            "acquisition.annuaire",
+            "acquisition.public_profile",
+            "acquisition.public_request",
+            "acquisition.public_request_alias",
+            "acquisition.public_request_root",
+            "acquisition.public_merci",
+        }
+        if request.endpoint not in canonical_endpoints:
+            return {"canonical_url": ""}
+        try:
+            base = app_base_url()
+        except RuntimeError:
+            base = ""
+        path = request.path or "/"
+        if not path.startswith("/"):
+            path = "/" + path
+        return {"canonical_url": (base + path) if base else ""}
+
     def _csrf_exempt(endpoint: str | None) -> bool:
         return bool(endpoint and (endpoint.startswith("billing.webhook") or endpoint == "reminders.trigger"))
 
@@ -256,13 +299,72 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
 
     # ------------------------------------------------------------------
-    # Sécurité : CSRF, chargement utilisateur, entreprise active, premier démarrage
+    # Sécurité : hôtes de confiance, CSRF, chargement utilisateur, entreprise active
     # ------------------------------------------------------------------
+    def _allowed_host_set() -> set[str]:
+        configured = app.config.get("ALLOWED_HOSTS") or ()
+        if isinstance(configured, str):
+            configured = configured.split(",")
+        return {
+            str(host or "").strip().lower().rstrip(".")
+            for host in configured
+            if str(host or "").strip()
+        }
+
+    def _request_host() -> str:
+        raw = str(request.host or "").strip()
+        if not raw:
+            return ""
+        try:
+            parsed = urlsplit(f"//{raw}")
+        except ValueError:
+            return ""
+        if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+            return ""
+        return (parsed.hostname or "").strip().lower().rstrip(".")
+
+    def _host_allowed(host: str, extra_hosts: tuple[str, ...] = ()) -> bool:
+        if not host:
+            return False
+        allowed = _allowed_host_set()
+        allowed.update(extra_hosts)
+        return host in allowed
+
+    def _origin_or_referer_allowed(value: str, extra_hosts: tuple[str, ...] = ()) -> bool:
+        raw = str(value or "").strip()
+        if not raw:
+            return True
+        try:
+            parsed = urlsplit(raw)
+        except ValueError:
+            return False
+        if parsed.scheme.lower() not in ("http", "https"):
+            return False
+        if parsed.username or parsed.password:
+            return False
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        return _host_allowed(host, extra_hosts)
+
     @app.before_request
     def _before_request():
         g.user = None
         g.company = None
         g.subscription_state = None
+        enforce_host_checks = bool(app.config.get("ENFORCE_HOST_CHECKS"))
+        is_health = request.endpoint == "health" or request.path == "/sante"
+        if not is_health:
+            current_host = _request_host()
+            if enforce_host_checks and not _host_allowed(current_host):
+                abort(400)
+            if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _csrf_exempt(request.endpoint):
+                # En production, seuls reglano.com et www.reglano.com sont acceptés.
+                # Hors production, l'hôte courant reste toléré pour le développement local.
+                # Les webhooks et tâches cron signés ne dépendent pas d'une Origin navigateur.
+                extra_hosts = () if enforce_host_checks else (current_host,)
+                for header_name in ("Origin", "Referer"):
+                    header_value = request.headers.get(header_name)
+                    if header_value and not _origin_or_referer_allowed(header_value, extra_hosts):
+                        abort(400)
         if request.endpoint == "static":
             return None
 
@@ -349,7 +451,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 session.pop("company_id", None)
                 endpoint = request.endpoint or ""
                 public = (
-                    endpoint in ("main.index", "health", "static")
+                    endpoint in ("main.index", "main.robots_txt", "main.sitemap_xml", "health", "static")
                     or endpoint.startswith("auth.")
                     or endpoint.startswith("invitations.")
                     or endpoint.startswith("billing.webhook")
@@ -365,7 +467,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             user_count = 0
         if (
             user_count == 0
-            and request.endpoint not in ("auth.setup", "health")
+            and request.endpoint not in ("auth.setup", "main.robots_txt", "main.sitemap_xml", "health")
             and not _is_public_acquisition(request.endpoint)
         ):
             return redirect(url_for("auth.setup"))

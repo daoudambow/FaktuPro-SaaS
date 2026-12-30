@@ -354,7 +354,7 @@ def create_checkout_url(tx: dict, company: dict, plan: dict, billing_cycle: str,
     provider = (os.environ.get("PAYMENT_PROVIDER") or "manual").strip().lower()
     if provider == "manual":
         return None
-    email = (company.get("billing_email") or company.get("email") or "contact@watextelecom.com").strip()
+    email = (company.get("billing_email") or company.get("email") or "contact@reglano.com").strip()
     callback = f"{base_url.rstrip('/')}/abonnement/retour?reference={tx['reference']}"
     webhook = f"{base_url.rstrip('/')}/abonnement/webhook/{provider}"
     try:

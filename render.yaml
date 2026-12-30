@@ -18,7 +18,9 @@ services:
       - key: BACKUP_ENCRYPTION_KEY
         generateValue: true
       - key: APP_URL
-        sync: false
+        value: https://reglano.com
+      - key: ALLOWED_HOSTS
+        value: reglano.com,www.reglano.com
       - key: DATABASE_URL
         sync: false
       - key: PROXY_COUNT
@@ -43,8 +45,10 @@ services:
         sync: false
       - key: PAYMENT_PROVIDER
         value: manual
+      - key: MAIL_FROM_REGALNO
+        value: contact@reglano.com
       - key: MAIL_FROM
-        sync: false
+        value: contact@watextelecom.com
       - key: SMTP_HOST
         value: smtp-relay.brevo.com
       - key: SMTP_PORT

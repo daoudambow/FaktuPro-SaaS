@@ -487,14 +487,14 @@ class SecurityAlertsTests(unittest.TestCase):
         self.assertEqual(app.config.get("ALERT_WEBHOOK_URL"), "")
         monitoring._reset_monitor_alert_cache_for_tests()
 
-        with mock.patch.dict(os.environ, {"ALERT_EMAIL_TO": "patron@watextelecom.com"}):
+        with mock.patch.dict(os.environ, {"ALERT_EMAIL_TO": "patron@reglano.com"}):
             with mock.patch("faktupro.monitoring.threading.Thread") as thread_cls:
                 for _ in range(3):
                     monitoring.notify_alert(app, "Sauvegarde test", "details de test")
                 thread_cls.assert_not_called()
         self.monitor_mail.assert_called_once()
         recipient, subject, body = self.monitor_mail.call_args.args
-        self.assertEqual(recipient, "patron@watextelecom.com")
+        self.assertEqual(recipient, "patron@reglano.com")
         self.assertEqual(subject, "[Reglano Alerte] Sauvegarde test")
         self.assertEqual(body, "details de test")
 
@@ -506,7 +506,7 @@ class SecurityAlertsTests(unittest.TestCase):
 
         # Le titre est nettoyé des retours à la ligne (injection d'en-têtes).
         monitoring._reset_monitor_alert_cache_for_tests()
-        with mock.patch.dict(os.environ, {"ALERT_EMAIL_TO": "patron@watextelecom.com"}):
+        with mock.patch.dict(os.environ, {"ALERT_EMAIL_TO": "patron@reglano.com"}):
             monitoring.notify_alert(app, "Titre\r\nBcc: pirate@example.test", "details")
         self.assertEqual(self.monitor_mail.call_count, 2)
         subject = self.monitor_mail.call_args.args[1]

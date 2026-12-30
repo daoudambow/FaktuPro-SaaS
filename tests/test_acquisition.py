@@ -41,7 +41,7 @@ from faktupro.tenancy import create_company_for_user  # noqa: E402
 from faktupro.utils import format_money  # noqa: E402
 from tools import migrate_sqlite_to_postgres as migrate_tool  # noqa: E402
 
-APP_URL = "https://faktupro.watextelecom.com"
+APP_URL = "https://reglano.com"
 
 
 def body(resp) -> str:

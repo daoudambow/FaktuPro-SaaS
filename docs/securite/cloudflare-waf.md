@@ -1,7 +1,7 @@
 # WAF et protection périmétrique — Cloudflare
 
 Ce guide décrit la configuration cible de Cloudflare devant FaktuPro. Les règles
-doivent être créées dans le tableau de bord Cloudflare (zone `faktupro.africa`)
+doivent être créées dans le tableau de bord Cloudflare (zone `reglano.com`)
 ou via l'API Terraform/Cloudflare. La validation en conditions réelles nécessite
 un domaine et un compte Cloudflare (étape externe).
 
@@ -20,7 +20,7 @@ un domaine et un compte Cloudflare (étape externe).
 
 - `APP_ENV=production`
 - `PROXY_COUNT=1` avec Cloudflare + Nginx (Nginx réécrit `X-Forwarded-For` avec l'IP réelle) ; `PROXY_COUNT=3` avec Cloudflare proxy orange + Render (chaîne Cloudflare → proxy Render → routeur interne)
-- `APP_URL=https://faktupro.africa`
+- `APP_URL=https://reglano.com`
 - `SECRET_KEY`, `ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` : valeurs aléatoires
   longues, stockées dans le gestionnaire de secrets de l'hébergeur, jamais dans Git.
 - Le rate limiting applicatif (connexion, inscription, 2FA) reste actif ; Nginx
